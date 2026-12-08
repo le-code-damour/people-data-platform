@@ -1,5 +1,7 @@
 # people-data-platform
 
+[![CI](https://github.com/le-code-damour/people-data-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/le-code-damour/people-data-platform/actions/workflows/ci.yml)
+
 An end-to-end people data pipeline on BigQuery and dbt. Real federal job postings become the requisitions of a fictional company; a synthetic workforce (in progress) will be generated on top, so recruiting and workforce metrics can be modeled, tested and checked against known answers.
 
 ## Real vs. synthetic
@@ -28,6 +30,60 @@ dbt intermediate       one row per company requisition with every mapping applie
   ▼
 dbt marts              requisition dimensions and facts (next)
 ```
+
+## Model lineage
+
+Generated from the dbt project by `scripts/generate_lineage_diagram.py`; CI fails if it's out of date. Cylinders are raw BigQuery tables; arrows point from each input to the model that uses it.
+
+<!-- lineage:start -->
+```mermaid
+flowchart LR
+  subgraph source["Raw (BigQuery)"]
+    src_usajobs_historicjoa_postings[("raw_usajobs.historicjoa_postings")]
+    src_usajobs_load_log[("raw_usajobs.load_log")]
+  end
+  subgraph seed["Mapping seeds"]
+    map_agency_business_unit["map_agency_business_unit"]
+    map_clearance_level["map_clearance_level"]
+    map_hiring_path_audience["map_hiring_path_audience"]
+    map_level["map_level"]
+    map_openings_text["map_openings_text"]
+    map_pay_plan_grade_equivalence["map_pay_plan_grade_equivalence"]
+    map_requisition_status["map_requisition_status"]
+    map_series_job_architecture["map_series_job_architecture"]
+    map_state_region["map_state_region"]
+  end
+  subgraph staging["Staging"]
+    base_usajobs__postings_latest["base_usajobs__postings_latest (ephemeral)"]
+    stg_usajobs__posting_hiring_paths["stg_usajobs__posting_hiring_paths"]
+    stg_usajobs__posting_job_series["stg_usajobs__posting_job_series"]
+    stg_usajobs__posting_locations["stg_usajobs__posting_locations"]
+    stg_usajobs__postings["stg_usajobs__postings"]
+  end
+  subgraph intermediate["Intermediate"]
+    int_postings__mapped["int_postings__mapped"]
+  end
+  base_usajobs__postings_latest --> stg_usajobs__posting_hiring_paths
+  base_usajobs__postings_latest --> stg_usajobs__posting_job_series
+  base_usajobs__postings_latest --> stg_usajobs__posting_locations
+  base_usajobs__postings_latest --> stg_usajobs__postings
+  stg_usajobs__posting_hiring_paths --> int_postings__mapped
+  stg_usajobs__posting_job_series --> int_postings__mapped
+  stg_usajobs__posting_locations --> int_postings__mapped
+  stg_usajobs__postings --> int_postings__mapped
+  map_agency_business_unit --> int_postings__mapped
+  map_clearance_level --> int_postings__mapped
+  map_hiring_path_audience --> int_postings__mapped
+  map_level --> int_postings__mapped
+  map_openings_text --> int_postings__mapped
+  map_pay_plan_grade_equivalence --> int_postings__mapped
+  map_requisition_status --> int_postings__mapped
+  map_series_job_architecture --> int_postings__mapped
+  map_state_region --> int_postings__mapped
+  src_usajobs_historicjoa_postings --> base_usajobs__postings_latest
+  src_usajobs_load_log --> base_usajobs__postings_latest
+```
+<!-- lineage:end -->
 
 ## Status
 
@@ -74,13 +130,17 @@ uv run dbt build
 uv run dbt docs generate && uv run dbt docs serve   # model docs and lineage graph
 ```
 
-Python tests and linting: `uv run pytest` and `uv run ruff check .`
+Python tests and linting: `uv run pytest` and `uv run ruff check .` (CI runs these, plus `dbt parse` and the lineage diagram check, on every push; no cloud credentials needed).
+
+Regenerate the README lineage diagram after changing models: `uv run python scripts/generate_lineage_diagram.py`
 
 ## Layout
 
 ```
 ingestion/            Python loader: API client, BigQuery raw layer, CLI
 tests/                Python unit tests
+scripts/              README lineage diagram generator
+.github/workflows/    CI checks
 transform/            dbt project (dbt Core 1.12, BigQuery)
   models/staging/     typed, deduplicated postings and bridge tables
   models/intermediate/ company requisitions with mappings applied
