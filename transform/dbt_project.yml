@@ -23,6 +23,9 @@ models:
     intermediate:
       +schema: intermediate
       +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table
 
 seeds:
   people_data_platform:

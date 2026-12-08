@@ -1,0 +1,166 @@
+version: 2
+
+models:
+  - name: fct_requisitions
+    description: >
+      One row per company requisition with keys to every dimension and additive
+      measures (openings, days open, posted pay) plus outcome flags. Partitioned by
+      open month; clustered by business unit and job series.
+    columns:
+      - name: requisition_id
+        data_type: int64
+        description: USAJOBS control number of the posting.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_requisition')
+                field: requisition_id
+      - name: business_unit_code
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_business_unit')
+                field: business_unit_code
+      - name: job_series_code
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_job_series')
+                field: job_series_code
+      - name: level_code
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_level')
+                field: level_code
+      - name: primary_location_key
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_key
+      - name: open_date
+        data_type: date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: close_date
+        data_type: date
+      - name: openings_to_fill
+        data_type: int64
+        description: Posted openings, a Few/Many estimate, or 1 when blank (see is_openings_imputed).
+      - name: days_open
+        data_type: int64
+        description: Days from open date to close date.
+      - name: annual_minimum_salary
+        data_type: numeric
+        description: Posted minimum, annualized; null for unpaid postings.
+      - name: annual_maximum_salary
+        data_type: numeric
+      - name: is_filled
+        data_type: boolean
+        description: True when the posting's status is Candidate selected.
+      - name: is_cancelled
+        data_type: boolean
+        description: True when the posting was canceled.
+      - name: is_outcome_known
+        data_type: boolean
+        description: False for postings still under review or closed without a recorded selection.
+
+  - name: dim_requisition
+    description: >
+      One row per company requisition: descriptive attributes (title, audience,
+      clearance, status, federal pay fields). The v2 synthetic application and hire
+      facts join here.
+    columns:
+      - name: requisition_id
+        data_type: int64
+        data_tests: [unique, not_null]
+      - name: posting_audience
+        data_type: string
+        description: Open or Restricted. Restricted does not mean internal.
+      - name: clearance_level_name
+        data_type: string
+      - name: requisition_status
+        data_type: string
+
+  - name: dim_business_unit
+    description: The company's four business units.
+    columns:
+      - name: business_unit_code
+        data_type: string
+        data_tests: [unique, not_null]
+      - name: business_unit_name
+        data_type: string
+
+  - name: dim_job_series
+    description: Job architecture, one row per OPM job series (function and family).
+    columns:
+      - name: job_series_code
+        data_type: string
+        data_tests: [unique, not_null]
+      - name: job_family
+        data_type: string
+      - name: job_function
+        data_type: string
+
+  - name: dim_level
+    description: Company levels L1-L10 with the GS-equivalent grades each covers.
+    columns:
+      - name: level_code
+        data_type: string
+        data_tests: [unique, not_null]
+      - name: level_number
+        data_type: int64
+        data_tests: [unique, not_null]
+
+  - name: dim_location
+    description: Duty locations on company requisitions, with region.
+    columns:
+      - name: location_key
+        data_type: string
+        description: Hash of normalized city, state and country.
+        data_tests: [unique, not_null]
+      - name: region
+        data_type: string
+        data_tests: [not_null]
+
+  - name: dim_date
+    description: Calendar days 2017-2027.
+    columns:
+      - name: date_day
+        data_type: date
+        data_tests: [unique, not_null]
+
+  - name: bridge_requisition_locations
+    description: One row per requisition per duty location (postings can list several).
+    columns:
+      - name: requisition_id
+        data_type: int64
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_requisition')
+                field: requisition_id
+      - name: location_key
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_location')
+                field: location_key

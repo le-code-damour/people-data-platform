@@ -28,12 +28,12 @@ dbt seeds (mappings)   business units, job architecture, pay plan → level, aud
   ▼
 dbt intermediate       one row per company requisition with every mapping applied
   ▼
-dbt marts              requisition dimensions and facts (next)
+dbt marts              requisition fact, dimensions and a location bridge (star schema)
 ```
 
 ## Model lineage
 
-Generated from the dbt project by `scripts/generate_lineage_diagram.py`; CI fails if it's out of date. Cylinders are raw BigQuery tables; arrows point from each input to the model that uses it.
+Generated from the dbt project by `scripts/generate_readme_diagrams.py`; CI fails if it's out of date. Cylinders are raw BigQuery tables; arrows point from each input to the model that uses it.
 
 <!-- lineage:start -->
 ```mermaid
@@ -63,33 +63,117 @@ flowchart LR
   subgraph intermediate["Intermediate"]
     int_postings__mapped["int_postings__mapped"]
   end
+  subgraph marts["Marts"]
+    bridge_requisition_locations["bridge_requisition_locations"]
+    dim_business_unit["dim_business_unit"]
+    dim_date["dim_date"]
+    dim_job_series["dim_job_series"]
+    dim_level["dim_level"]
+    dim_location["dim_location"]
+    dim_requisition["dim_requisition"]
+    fct_requisitions["fct_requisitions"]
+  end
   base_usajobs__postings_latest --> stg_usajobs__posting_hiring_paths
   base_usajobs__postings_latest --> stg_usajobs__posting_job_series
   base_usajobs__postings_latest --> stg_usajobs__posting_locations
   base_usajobs__postings_latest --> stg_usajobs__postings
+  int_postings__mapped --> bridge_requisition_locations
+  int_postings__mapped --> dim_location
+  int_postings__mapped --> dim_requisition
+  int_postings__mapped --> fct_requisitions
   stg_usajobs__posting_hiring_paths --> int_postings__mapped
   stg_usajobs__posting_job_series --> int_postings__mapped
+  stg_usajobs__posting_locations --> bridge_requisition_locations
+  stg_usajobs__posting_locations --> dim_location
   stg_usajobs__posting_locations --> int_postings__mapped
   stg_usajobs__postings --> int_postings__mapped
+  map_agency_business_unit --> dim_business_unit
   map_agency_business_unit --> int_postings__mapped
   map_clearance_level --> int_postings__mapped
   map_hiring_path_audience --> int_postings__mapped
+  map_level --> dim_level
   map_level --> int_postings__mapped
   map_openings_text --> int_postings__mapped
   map_pay_plan_grade_equivalence --> int_postings__mapped
   map_requisition_status --> int_postings__mapped
+  map_series_job_architecture --> dim_job_series
   map_series_job_architecture --> int_postings__mapped
+  map_state_region --> dim_location
   map_state_region --> int_postings__mapped
   src_usajobs_historicjoa_postings --> base_usajobs__postings_latest
   src_usajobs_load_log --> base_usajobs__postings_latest
 ```
 <!-- lineage:end -->
 
+## Requisition star schema
+
+The marts follow a star schema: one fact table of requisitions with keys to descriptive dimensions. Generated from dbt tests (`unique` marks primary keys, `relationships` draws the lines), so it can't drift from the models.
+
+<!-- erd:start -->
+```mermaid
+erDiagram
+  dim_location ||--o{ bridge_requisition_locations : "location_key"
+  dim_requisition ||--o{ bridge_requisition_locations : "requisition_id"
+  dim_business_unit ||--o{ fct_requisitions : "business_unit_code"
+  dim_job_series ||--o{ fct_requisitions : "job_series_code"
+  dim_level ||--o{ fct_requisitions : "level_code"
+  dim_date ||--o{ fct_requisitions : "open_date"
+  dim_location ||--o{ fct_requisitions : "primary_location_key"
+  dim_requisition ||--|| fct_requisitions : "requisition_id"
+  bridge_requisition_locations {
+    int64 requisition_id FK
+    string location_key FK
+  }
+  dim_business_unit {
+    string business_unit_code PK
+    string business_unit_name
+  }
+  dim_date {
+    date date_day PK
+  }
+  dim_job_series {
+    string job_series_code PK
+    string job_family
+    string job_function
+  }
+  dim_level {
+    string level_code PK
+    int64 level_number UK
+  }
+  dim_location {
+    string location_key PK
+    string region
+  }
+  dim_requisition {
+    int64 requisition_id PK
+    string posting_audience
+    string clearance_level_name
+    string requisition_status
+  }
+  fct_requisitions {
+    int64 requisition_id PK, FK
+    string business_unit_code FK
+    string job_series_code FK
+    string level_code FK
+    string primary_location_key FK
+    date open_date FK
+    date close_date
+    int64 openings_to_fill
+    int64 days_open
+    numeric annual_minimum_salary
+    numeric annual_maximum_salary
+    boolean is_filled
+    boolean is_cancelled
+    boolean is_outcome_known
+  }
+```
+<!-- erd:end -->
+
 ## Status
 
 | Release | Scope | Status |
 |---|---|---|
-| v1 | Ingestion, raw layer, staging, mapping seeds, requisition models, tests and docs | In progress: everything through the intermediate model is built; marts next |
+| v1 | Ingestion, raw layer, staging, mapping seeds, requisition models, tests and docs | Built; write-up in progress |
 | v2 | Synthetic workforce (ATS and HRIS extracts with planted effects and injected data problems), funnel and workforce metrics, snapshots and incremental models | Designed |
 | v3 | Row- and column-level security; job architecture owned in a Google Sheet and synced with Fivetran | Planned |
 
@@ -132,18 +216,19 @@ uv run dbt docs generate && uv run dbt docs serve   # model docs and lineage gra
 
 Python tests and linting: `uv run pytest` and `uv run ruff check .` (CI runs these, plus `dbt parse` and the lineage diagram check, on every push; no cloud credentials needed).
 
-Regenerate the README lineage diagram after changing models: `uv run python scripts/generate_lineage_diagram.py`
+Regenerate the README diagrams after changing models: `uv run python scripts/generate_readme_diagrams.py`
 
 ## Layout
 
 ```
 ingestion/            Python loader: API client, BigQuery raw layer, CLI
 tests/                Python unit tests
-scripts/              README lineage diagram generator
+scripts/              README diagram generator (lineage and ER)
 .github/workflows/    CI checks
 transform/            dbt project (dbt Core 1.12, BigQuery)
   models/staging/     typed, deduplicated postings and bridge tables
   models/intermediate/ company requisitions with mappings applied
+  models/marts/       requisition star schema (fact, dimensions, bridge)
   seeds/mappings/     mapping tables (CSV)
   analyses/           pay band equivalence analysis
   tests/              custom data tests

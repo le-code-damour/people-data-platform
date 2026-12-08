@@ -66,11 +66,10 @@ primary_location as (
         locations.city as primary_city,
         locations.state as primary_state,
         locations.country as primary_country,
-        case
-            when locations.country != 'United States' then 'International'
-            when locations.state is null then 'Remote / Negotiable'
-            else regions.region
-        end as primary_region
+        {{ location_key('locations.city', 'locations.state', 'locations.country') }}
+            as primary_location_key,
+        {{ location_region('locations.state', 'locations.country', 'regions.region') }}
+            as primary_region
     from {{ ref('stg_usajobs__posting_locations') }} as locations
     left join {{ ref('map_state_region') }} as regions
         on locations.state = regions.state
@@ -186,6 +185,7 @@ final as (
         primary_location.primary_state,
         primary_location.primary_country,
         primary_location.primary_region,
+        primary_location.primary_location_key,
         company_postings.location_count,
 
         -- dates
