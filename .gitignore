@@ -1,0 +1,33 @@
+# Local Claude Code context and settings (not committed)
+CLAUDE.local.md
+.claude/settings.local.json
+
+# macOS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# dbt
+target/
+dbt_packages/
+logs/
+*.log
+.user.yml
+
+# Local data pulls and secrets: never commit
+data/raw/
+.env
+*.env
+*credentials*.json
+*-key.json

@@ -1,0 +1,17 @@
+# No secrets here. `method: oauth` uses Application Default Credentials
+# (run `gcloud auth application-default login` once).
+people_data_platform:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID', 'people-data-platform') }}"
+      dataset: dev
+      location: US
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 300
+      job_retries: 1
+      # Guardrail: any single query that would scan more than 10 GB fails instead of running.
+      maximum_bytes_billed: 10000000000

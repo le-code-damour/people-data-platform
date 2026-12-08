@@ -1,0 +1,118 @@
+pay_plan,grade,gs_equivalent_min,gs_equivalent_max,pay_system_family,confidence,evidence_postings,notes
+GS,1,1,1,General Schedule,exact,,
+GS,2,2,2,General Schedule,exact,,
+GS,3,3,3,General Schedule,exact,,
+GS,4,4,4,General Schedule,exact,,
+GS,5,5,5,General Schedule,exact,,
+GS,6,6,6,General Schedule,exact,,
+GS,7,7,7,General Schedule,exact,,
+GS,8,8,8,General Schedule,exact,,
+GS,9,9,9,General Schedule,exact,,
+GS,10,10,10,General Schedule,exact,,
+GS,11,11,11,General Schedule,exact,,
+GS,12,12,12,General Schedule,exact,,
+GS,13,13,13,General Schedule,exact,,
+GS,14,14,14,General Schedule,exact,,
+GS,15,15,15,General Schedule,exact,,
+BN,1,3,5,Demonstration band,inferred,,No single-band postings; median of band 1 across other demonstration plans
+BN,2,6,9,Demonstration band,inferred,,No single-band postings; median of band 2 across other demonstration plans
+BN,3,12,13,Demonstration band,data-derived (thin),3,min match ranged GS 12-12 across years
+BN,4,14,15,Demonstration band,data-derived (thin),5,min match ranged GS 14-14 across years
+BR,2,9,12,Demonstration band,data-derived (thin),18,min match ranged GS 9-10 across years
+BR,3,14,14,Demonstration band,data-derived (thin),20,min match ranged GS 14-14 across years
+BR,4,12,13,Demonstration band,inferred,,No single-band postings; median of band 4 across other demonstration plans
+BV,2,6,9,Demonstration band,inferred,,No single-band postings; median of band 2 across other demonstration plans
+BV,3,11,13,Demonstration band,inferred,,No single-band postings; median of band 3 across other demonstration plans
+DA,2,10,11,Demonstration band,data-derived (thin),4,min match ranged GS 10-10 across years
+DA,3,12,13,Demonstration band,data-derived,35,min match ranged GS 12-12 across years
+DG,3,9,10,Demonstration band,data-derived (thin),4,min match ranged GS 9-9 across years
+DG,4,12,13,Demonstration band,inferred,,No single-band postings; median of band 4 across other demonstration plans
+DP,2,6,9,Demonstration band,inferred,,No single-band postings; median of band 2 across other demonstration plans
+DP,3,13,13,Demonstration band,data-derived,490,min match ranged GS 12-13 across years
+DP,4,14,15,Demonstration band,data-derived,912,min match ranged GS 14-15 across years
+DS,3,11,13,Demonstration band,inferred,,No single-band postings; median of band 3 across other demonstration plans
+EE,0,,,Executive,exact,,Executive or senior technical; maps to L10
+ES,0,,,Executive,exact,,Executive or senior technical; maps to L10
+NC,1,3,5,Demonstration band,data-derived,33,min match ranged GS 3-4 across years
+NC,2,6,8,Demonstration band,data-derived,211,min match ranged GS 6-6 across years
+NC,3,9,11,Demonstration band,data-derived,32,min match ranged GS 8-9 across years
+ND,1,3,5,Demonstration band,data-derived (thin),10,min match ranged GS 3-3 across years
+ND,2,5,9,Demonstration band,data-derived,164,min match ranged GS 4-5 across years
+ND,3,9,12,Demonstration band,data-derived,40,min match ranged GS 9-9 across years
+ND,4,12,13,Demonstration band,data-derived,2519,min match ranged GS 11-13 across years
+ND,5,14,15,Demonstration band,data-derived,3538,min match ranged GS 13-14 across years
+ND,6,15,15,Demonstration band,data-derived,277,min match ranged GS 15-15 across years
+NG,1,3,5,Demonstration band,data-derived (thin),12,min match ranged GS 3-4 across years
+NG,2,6,7,Demonstration band,data-derived,97,min match ranged GS 5-6 across years
+NG,3,7,9,Demonstration band,data-derived,190,min match ranged GS 7-8 across years
+NG,4,9,11,Demonstration band,data-derived,47,min match ranged GS 8-9 across years
+NG,5,11,12,Demonstration band,data-derived (thin),3,min match ranged GS 11-11 across years
+NH,1,3,5,Demonstration band,data-derived (thin),11,min match ranged GS 3-4 across years
+NH,2,5,11,Demonstration band,data-derived,304,min match ranged GS 5-6 across years
+NH,3,13,13,Demonstration band,data-derived,3041,min match ranged GS 12-13 across years
+NH,4,14,15,Demonstration band,data-derived,3880,min match ranged GS 14-15 across years
+NH,5,13,14,Demonstration band,inferred,,No single-band postings; median of band 5 across other demonstration plans
+NH,12,12,12,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NH,13,13,13,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NH,14,14,14,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NH,15,15,15,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NJ,2,6,9,Demonstration band,inferred,,No single-band postings; median of band 2 across other demonstration plans
+NJ,3,11,13,Demonstration band,inferred,,No single-band postings; median of band 3 across other demonstration plans
+NJ,4,12,13,Demonstration band,data-derived,99,min match ranged GS 12-12 across years
+NK,2,5,8,Demonstration band,data-derived (thin),21,min match ranged GS 5-6 across years
+NK,3,8,10,Demonstration band,data-derived (thin),4,min match ranged GS 8-8 across years
+NM,4,13,14,Demonstration band,data-derived,959,min match ranged GS 12-13 across years
+NM,5,14,15,Demonstration band,data-derived,671,min match ranged GS 14-15 across years
+NM,6,15,15,Demonstration band,data-derived,34,min match ranged GS 15-15 across years
+NO,1,3,5,Demonstration band,data-derived (thin),9,min match ranged GS 3-3 across years
+NO,2,6,11,Demonstration band,data-derived,312,min match ranged GS 6-6 across years
+NO,3,11,13,Demonstration band,data-derived,397,min match ranged GS 10-12 across years
+NO,4,12,13,Demonstration band,data-derived,691,min match ranged GS 11-12 across years
+NO,5,13,13,Demonstration band,data-derived,1148,min match ranged GS 13-14 across years
+NO,6,14,15,Demonstration band,data-derived,279,min match ranged GS 14-14 across years
+NO,15,15,15,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NP,1,3,5,Demonstration band,inferred,,No single-band postings; median of band 1 across other demonstration plans
+NP,2,6,11,Demonstration band,data-derived (thin),25,min match ranged GS 6-6 across years
+NP,3,12,13,Demonstration band,data-derived,130,min match ranged GS 11-12 across years
+NP,4,14,15,Demonstration band,data-derived,192,min match ranged GS 14-14 across years
+NP,5,15,15,Demonstration band,data-derived (thin),16,min match ranged GS 15-15 across years
+NP,15,15,15,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+NR,1,3,5,Demonstration band,data-derived,35,min match ranged GS 3-4 across years
+NR,2,6,9,Demonstration band,inferred,,No single-band postings; median of band 2 across other demonstration plans
+NR,3,10,11,Demonstration band,data-derived (thin),24,min match ranged GS 9-10 across years
+NR,4,11,12,Demonstration band,data-derived,123,min match ranged GS 9-12 across years
+NR,5,13,13,Demonstration band,data-derived,112,min match ranged GS 12-13 across years
+NT,1,3,5,Demonstration band,data-derived (thin),7,min match ranged GS 3-3 across years
+NT,2,5,9,Demonstration band,data-derived,107,min match ranged GS 4-5 across years
+NT,3,9,11,Demonstration band,data-derived,141,min match ranged GS 8-10 across years
+NT,4,11,12,Demonstration band,data-derived,1470,min match ranged GS 11-12 across years
+NT,5,12,14,Demonstration band,data-derived,4931,min match ranged GS 12-13 across years
+NT,6,14,15,Demonstration band,data-derived,754,min match ranged GS 13-14 across years
+NT,12,12,12,Demonstration band,assumed,,Band number above the plan range; likely a GS grade entered under this plan
+SL,0,,,Executive,exact,,Executive or senior technical; maps to L10
+ST,0,,,Executive,exact,,Executive or senior technical; maps to L10
+WD,8,12,12,Trades,data-derived (thin),3,min match ranged GS 12-12 across years
+WG,3,7,7,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WG,4,7,7,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WG,5,8,8,Trades,data-derived (thin),11,min match ranged GS 6-8 across years
+WG,6,7,7,Trades,data-derived (thin),14,min match ranged GS 7-8 across years
+WG,7,8,8,Trades,data-derived (thin),23,min match ranged GS 7-8 across years
+WG,8,9,9,Trades,data-derived,44,min match ranged GS 8-10 across years
+WG,9,10,10,Trades,data-derived (thin),15,min match ranged GS 10-10 across years
+WG,10,10,10,Trades,data-derived,98,min match ranged GS 10-10 across years
+WG,11,10,10,Trades,data-derived,37,min match ranged GS 9-11 across years
+WG,12,11,11,Trades,data-derived (thin),7,min match ranged GS 11-11 across years
+WG,14,12,12,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WL,6,8,8,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WL,8,10,10,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WL,10,11,11,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WL,11,11,11,Trades,data-derived (thin),27,min match ranged GS 11-11 across years
+WS,6,9,9,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,8,11,11,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,9,12,12,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,10,12,12,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,11,12,12,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,12,12,12,Trades,data-derived (thin),4,min match ranged GS 12-12 across years
+WS,13,13,13,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WS,14,14,14,Trades,inferred,,"No single-grade postings; from nearest wage grade (leaders +1, supervisors +2)"
+WT,0,6,8,Trades,data-derived (thin),3,min match ranged GS 6-6 across years

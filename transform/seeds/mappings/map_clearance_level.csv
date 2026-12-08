@@ -1,0 +1,11 @@
+security_clearance,clearance_level_name,clearance_ordinal,notes
+Not Required,None,0,
+Public Trust - Background Investigation,Public Trust,0,"A suitability check, not a security clearance"
+Confidential,Confidential,1,
+Secret,Secret,2,
+L Access Authorization,Secret,2,Department of Energy L is treated as Secret-equivalent [verify]
+Q - Nonsensitive,Secret,2,Department of Energy Q for nonsensitive duties; treated as Secret-equivalent [verify]
+Top Secret,Top Secret,3,
+Q Access Authorization,Top Secret,3,Department of Energy Q is treated as Top Secret-equivalent [verify]
+Sensitive Compartmented Information,TS/SCI,4,
+Other,Unknown,,No level given

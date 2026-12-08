@@ -1,0 +1,33 @@
+name: people_data_platform
+version: "0.1.0"
+config-version: 2
+profile: people_data_platform
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  people_data_platform:
+    +persist_docs:
+      relation: true
+      columns: true
+    staging:
+      +schema: staging
+      # Tables, not views: staging parses JSON and dedupes ~333k raw rows once,
+      # so downstream models read typed columns instead of re-parsing JSON.
+      +materialized: table
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+
+seeds:
+  people_data_platform:
+    +persist_docs:
+      relation: true
+      columns: true
+    mappings:
+      +schema: mappings

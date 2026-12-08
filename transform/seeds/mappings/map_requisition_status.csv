@@ -1,0 +1,6 @@
+position_opening_status,requisition_status,is_outcome_known,is_filled,notes
+Candidate selected,Filled,true,true,
+Job canceled,Cancelled,true,false,
+Job closed,Closed - outcome unknown,false,,Closed without a recorded selection
+Applications under review,Under review - outcome unknown,false,,Many are years old (stale)
+Accepting applications,Open,false,,

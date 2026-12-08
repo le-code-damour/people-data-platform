@@ -1,0 +1,52 @@
+version: 2
+
+models:
+  - name: int_postings__mapped
+    description: >
+      One row per company requisition: every posting from the four company commands,
+      with all mapping seeds applied (business unit, job architecture, level, audience,
+      clearance, openings, outcome, location, annual pay). Raw federal fields are kept
+      beside mapped ones for tracing. Feeds the requisition marts and the synthetic
+      data generator.
+    columns:
+      - name: usajobs_control_number
+        data_tests: [unique, not_null]
+      - name: business_unit_name
+        data_tests: [not_null]
+      - name: job_function
+        description: From the primary (first listed) job series.
+        data_tests: [not_null]
+      - name: job_family
+        data_tests: [not_null]
+      - name: level_code
+        description: Entry level (L1-L10) from the posting's lowest grade.
+        data_tests: [not_null]
+      - name: level_max_code
+        description: Level of the posting's highest grade (same as level_code for single-grade postings).
+        data_tests: [not_null]
+      - name: pay_equivalence_confidence
+        description: Confidence of the pay plan + grade -> GS mapping behind the entry level.
+      - name: annual_minimum_salary
+        description: Posted minimum annualized (hourly x 2,087); null for unpaid postings.
+      - name: posting_audience
+        description: Open ("The public" listed) or Restricted (everything else). Restricted does not mean internal.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Open', 'Restricted']
+      - name: clearance_level_name
+        data_tests: [not_null]
+      - name: openings_to_fill
+        description: Posted number, Few/Many estimate, or 1 when blank (see is_openings_imputed).
+        data_tests: [not_null]
+      - name: is_openings_imputed
+        data_tests: [not_null]
+      - name: requisition_status
+        data_tests: [not_null]
+      - name: primary_region
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Northeast', 'Mid-Atlantic', 'Southeast', 'Midwest', 'Southwest', 'West', 'Pacific', 'International', 'Remote / Negotiable']

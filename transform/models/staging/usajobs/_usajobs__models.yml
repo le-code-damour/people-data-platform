@@ -1,0 +1,183 @@
+version: 2
+
+models:
+  - name: stg_usajobs__postings
+    description: >
+      One row per Navy job posting (USAJOBS job opportunity announcement): the latest
+      version from a successful load, typed and renamed. Rows from failed loads are
+      excluded. Federal fields are kept as-is; mapping to a private-sector-style job
+      architecture happens downstream.
+    columns:
+      - name: usajobs_control_number
+        description: USAJOBS control number; the posting's unique ID.
+        data_tests:
+          - unique
+          - not_null
+      - name: hiring_department_code
+        description: Hiring department; always NV (Department of the Navy) in this project.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['NV']
+      - name: hiring_agency_name
+        description: >
+          Navy command or organization that is hiring (null on about 0.3% of postings).
+      - name: position_open_date
+        description: Date the posting opened.
+        data_tests:
+          - not_null
+      - name: position_close_date
+        description: Date the posting closed or will close.
+        data_tests:
+          - not_null
+      - name: position_opening_status
+        description: >
+          Latest status: Candidate selected, Applications under review, Job closed,
+          Job canceled or Accepting applications (null on a handful of postings).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('map_requisition_status')
+                field: position_opening_status
+      - name: pay_plan
+        description: Federal pay plan (GS, NF, WG and others).
+      - name: salary_type
+        description: Pay period of the salary range; about 30% of postings are hourly.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values:
+                  - Per Year
+                  - Per Hour
+                  - Bi-weekly
+                  - Per Day
+                  - Per Month
+                  - Fee Basis
+                  - Without Compensation
+      - name: minimum_salary
+        description: Bottom of the posted pay range, in the unit given by salary_type (0 on a few postings).
+      - name: maximum_salary
+        description: Top of the posted pay range, in the unit given by salary_type.
+      - name: total_openings_raw
+        description: The source value unchanged.
+      - name: total_openings
+        description: >
+          Number of openings when the source gives a number. Null when it says Few or
+          Many, or is blank (blank on 46-70% of postings before 2023, under 12% after).
+      - name: total_openings_category
+        description: few or many when the source gives text instead of a number.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('map_openings_text')
+                field: openings_text
+      - name: security_clearance
+        description: Clearance the job requires, as source text (mapped in map_clearance_level).
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('map_clearance_level')
+                field: security_clearance
+      - name: is_telework_eligible
+        description: >
+          Source flag. It is false on every historic posting, so it is not usable as a
+          real signal.
+      - name: who_may_apply
+        description: Null on every historic posting; use hiring_paths instead.
+      - name: hiring_paths
+        description: Groups eligible to apply (e.g., The public, Internal to an agency).
+      - name: job_series_codes
+        description: OPM occupational series codes (e.g., 0905); some postings have several.
+      - name: location_count
+        description: Number of duty locations on the posting.
+      - name: _load_id
+        description: Load run that supplied this version of the posting.
+      - name: _extracted_at
+        description: When this version was pulled from the API.
+
+  - name: stg_usajobs__posting_locations
+    description: >
+      Bridge: one row per posting per duty location (some Navy postings list several;
+      one lists 194). The first listed location is the primary.
+    columns:
+      - name: posting_location_id
+        description: Posting control number and location sequence, e.g. 794501000-1.
+        data_tests:
+          - unique
+          - not_null
+      - name: usajobs_control_number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_usajobs__postings')
+                field: usajobs_control_number
+      - name: location_sequence
+        description: Order the location appears on the posting, starting at 1.
+      - name: is_primary_location
+        description: True for the first listed location.
+      - name: city
+      - name: state
+        description: >
+          U.S. state; null for locations abroad and for about 1,000 U.S. locations
+          ("Anywhere in the U.S. (remote job)" or "Location Negotiable After Selection").
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('map_state_region')
+                field: state
+              config:
+                where: "country = 'United States'"
+      - name: country
+        data_tests:
+          - not_null
+
+  - name: stg_usajobs__posting_hiring_paths
+    description: >
+      Bridge: one row per posting per hiring path (groups eligible to apply). Mapped to
+      Open/Restricted audiences downstream; 54 Navy postings list no path.
+    columns:
+      - name: posting_hiring_path_id
+        data_tests:
+          - unique
+          - not_null
+      - name: usajobs_control_number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_usajobs__postings')
+                field: usajobs_control_number
+      - name: hiring_path_sequence
+      - name: hiring_path
+        description: Source text, e.g. "The public", "Military spouses", "Special authorities".
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('map_hiring_path_audience')
+                field: hiring_path
+
+  - name: stg_usajobs__posting_job_series
+    description: >
+      Bridge: one row per posting per OPM occupational series. The first listed is the
+      primary series used for the job architecture.
+    columns:
+      - name: posting_job_series_id
+        data_tests:
+          - unique
+          - not_null
+      - name: usajobs_control_number
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_usajobs__postings')
+                field: usajobs_control_number
+      - name: series_sequence
+      - name: is_primary_series
+      - name: job_series_code
+        description: Four-digit OPM series code as text (leading zeros matter, e.g. 0801).
+        data_tests:
+          - not_null

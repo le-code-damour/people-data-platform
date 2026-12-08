@@ -1,0 +1,20 @@
+hiring_path,path_group,program_flag,notes
+The public,public,,Only path that makes a posting Open
+Internal to an agency,federal_employees,,
+Federal employees - Competitive service,federal_employees,,
+Federal employees - Excepted service,federal_employees,,
+"Career transition (CTAP, ICTAP, RPL)",federal_employees,,Displaced federal employees
+Land and base management,federal_employees,,
+Family of overseas employees,federal_employees,,
+Senior executives,federal_employees,,
+Senior executives - Other,federal_employees,,
+Special authorities,preference_program,,"Checked Dec 2026 against 60 announcements: military spouse, VEOA and Reserve/Guard preferences, not direct hire"
+Veterans,preference_program,veteran,
+National Guard and reserves,preference_program,veteran,
+Military spouses,preference_program,military_spouse,
+Individuals with disabilities,preference_program,disability,
+Students,preference_program,early_career,
+Recent graduates,preference_program,early_career,
+Peace Corps & AmeriCorps Vista,preference_program,,
+Native Americans,preference_program,,
+Custom announcement,other,,

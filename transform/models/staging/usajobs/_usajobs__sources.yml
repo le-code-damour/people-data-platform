@@ -1,0 +1,39 @@
+version: 2
+
+sources:
+  - name: usajobs
+    description: >
+      Raw USAJOBS Historic JOA postings for the Department of the Navy, loaded unchanged
+      and append-only by the Python loader in `ingestion/`.
+    database: "{{ env_var('GCP_PROJECT_ID', 'people-data-platform') }}"
+    schema: raw_usajobs
+    tables:
+      - name: historicjoa_postings
+        description: >
+          One row per posting per load. A posting appears again each time its open month
+          is reloaded (the loader re-pulls recent months because statuses change).
+        config:
+          loaded_at_field: extracted_at
+          freshness:
+            warn_after: {count: 7, period: day}
+        columns:
+          - name: control_number
+            description: USAJOBS control number (posting ID).
+            data_tests:
+              - not_null
+          - name: load_id
+            description: Load run that wrote this row; joins to load_log.
+            data_tests:
+              - not_null
+              - relationships:
+                  arguments:
+                    to: source('usajobs', 'load_log')
+                    field: load_id
+      - name: load_log
+        description: One row per load window per outcome (succeeded or failed).
+        columns:
+          - name: status
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: ['succeeded', 'failed']

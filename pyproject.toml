@@ -1,0 +1,24 @@
+[project]
+name = "people-data-platform"
+version = "0.1.0"
+description = "People data pipeline: USAJOBS postings to BigQuery and dbt, with a synthetic workforce on top"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "dbt-bigquery>=1.12.5",
+    "dbt-core>=1.12.8",
+    "google-cloud-bigquery>=3.47.1",
+    "requests>=2.34.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100

@@ -1,0 +1,239 @@
+version: 2
+
+seeds:
+  - name: map_agency_business_unit
+    description: >
+      Navy commands that make up the company, and the business unit each becomes.
+      Joining to this seed is the company filter: postings from other commands stay in
+      staging but never reach company models.
+    config:
+      column_types:
+        agency_code: string
+    columns:
+      - name: agency_code
+        description: USAJOBS hiring agency code (e.g., NV24).
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_usajobs__postings')
+                field: hiring_agency_code
+      - name: agency_name_source
+        description: Agency name as USAJOBS gives it (documentation only).
+      - name: business_unit_code
+        data_tests:
+          - unique
+          - not_null
+      - name: business_unit_name
+        description: Generic, private-sector-style name shown in reports.
+        data_tests:
+          - unique
+          - not_null
+      - name: division_name
+        description: Light rollup above business units.
+        data_tests:
+          - not_null
+
+  - name: map_hiring_path_audience
+    description: >
+      Groups the USAJOBS hiring paths (who may apply). A posting is Open if any of its
+      paths is in the public group, otherwise Restricted. Restricted does not mean
+      internal: most restricted postings accept employees of the wider Navy, DoD or
+      federal government, who are outsiders to this company.
+    columns:
+      - name: hiring_path
+        data_tests:
+          - unique
+          - not_null
+      - name: path_group
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['public', 'federal_employees', 'preference_program', 'other']
+      - name: program_flag
+        description: Sourcing program the path represents, if any.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['veteran', 'military_spouse', 'disability', 'early_career']
+
+  - name: map_clearance_level
+    description: >
+      Security clearance text mapped to a standard name and an ordinal (0 = none,
+      4 = TS/SCI), so filters like "Top Secret or higher" are simple.
+    columns:
+      - name: security_clearance
+        data_tests:
+          - unique
+          - not_null
+      - name: clearance_level_name
+        data_tests:
+          - not_null
+      - name: clearance_ordinal
+        description: 0 none or public trust, 1 Confidential, 2 Secret, 3 Top Secret, 4 TS/SCI; null if unknown.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4]
+                quote: false
+
+  - name: map_openings_text
+    description: >
+      Estimates for postings that say "Few" or "Many" openings instead of a number.
+      Blank openings are imputed in models, not here.
+    columns:
+      - name: openings_text
+        description: Lowercase text value.
+        data_tests:
+          - unique
+          - not_null
+      - name: openings_estimate
+        description: Point estimate used for counts.
+        data_tests:
+          - not_null
+      - name: openings_min
+      - name: openings_max
+
+  - name: map_requisition_status
+    description: >
+      Posting status mapped to a requisition outcome. Only "Candidate selected" and
+      "Job canceled" are known outcomes; the synthetic generator decides the rest.
+    columns:
+      - name: position_opening_status
+        data_tests:
+          - unique
+          - not_null
+      - name: requisition_status
+        data_tests:
+          - not_null
+      - name: is_outcome_known
+        data_tests:
+          - not_null
+      - name: is_filled
+        description: True if filled, false if cancelled, null if unknown.
+
+  - name: map_state_region
+    description: >
+      U.S. state or territory to a company region. Locations abroad are International
+      and U.S. locations with no state (remote or negotiable) are handled in models.
+    columns:
+      - name: state
+        data_tests:
+          - unique
+          - not_null
+      - name: region
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Northeast', 'Mid-Atlantic', 'Southeast', 'Midwest', 'Southwest', 'West', 'Pacific']
+
+  - name: map_series_job_architecture
+    description: >
+      Job architecture: each OPM occupational series the company uses, mapped to a job
+      function and job family. Titles and occupational groups come from the USAJOBS
+      occupational series code list. In real life an HR team owns this mapping; in v3 it
+      moves to a Google Sheet synced by Fivetran.
+    config:
+      column_types:
+        series_code: string
+        occupational_group_code: string
+        onet_soc_code: string
+    columns:
+      - name: series_code
+        description: Four-digit OPM series code (text; leading zeros matter).
+        data_tests:
+          - unique
+          - not_null
+      - name: series_title
+        data_tests:
+          - not_null
+      - name: occupational_group_code
+        description: OPM occupational group (e.g., 0800 Engineering and Architecture).
+      - name: job_function
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - Engineering
+                  - Technology
+                  - Data & Analytics
+                  - Science & Research
+                  - Program Management
+                  - Business Operations
+                  - Finance
+                  - Procurement
+                  - Supply Chain
+                  - People
+                  - Security & Safety
+                  - Legal
+                  - Facilities & Trades
+      - name: job_family
+        data_tests:
+          - not_null
+      - name: is_trades
+        description: True for wage-grade trade and craft series.
+      - name: onet_soc_code
+        description: O*NET-SOC occupation code (filled in v2).
+      - name: mapping_status
+        description: mapped (hand-assigned family) or fallback (General <function>).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['mapped', 'fallback']
+
+  - name: map_pay_plan_grade_equivalence
+    description: >
+      Each pay plan and grade on company postings, mapped to a GS-equivalent grade
+      range. Most of the company is on demonstration-project pay bands, not GS. Non-GS
+      values come from analyses/pay_band_gs_equivalence.sql (posted salaries compared
+      with GS postings from the same year), reviewed before use.
+    columns:
+      - name: pay_plan
+        data_tests:
+          - not_null
+      - name: grade
+        description: Grade or band as a number (source mixes "02" and "2"; 0 for executive plans).
+        data_tests:
+          - not_null
+      - name: gs_equivalent_min
+        description: GS grade the bottom of the band matches; null for executive plans.
+      - name: gs_equivalent_max
+        description: GS grade the top of the band matches.
+      - name: pay_system_family
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['General Schedule', 'Demonstration band', 'Trades', 'Executive']
+      - name: confidence
+        description: >
+          exact (GS, executive), data-derived (30+ postings over 5+ years),
+          data-derived (thin), inferred (no single-band postings; from similar bands)
+          or assumed (likely a GS grade entered under another plan).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['exact', 'data-derived', 'data-derived (thin)', 'inferred', 'assumed']
+      - name: evidence_postings
+        description: Single-band postings the data-derived match is based on.
+    data_tests:
+      - unique_pay_plan_grade
+
+  - name: map_level
+    description: >
+      GS-equivalent grade to the company's L1-L10 scale. Executive plans (no grade)
+      are L10, assigned in model logic. People-manager status is a separate attribute.
+    columns:
+      - name: gs_equivalent_grade
+        data_tests:
+          - unique
+          - not_null
+      - name: level_code
+        data_tests:
+          - not_null
+      - name: level_number
+        data_tests:
+          - not_null
