@@ -4,6 +4,8 @@
 
 An end-to-end people data pipeline on BigQuery and dbt. Real federal job postings become the requisitions of a fictional company; a synthetic workforce (in progress) will be generated on top, so recruiting and workforce metrics can be modeled, tested and checked against known answers.
 
+**Write-up:** [chrisdamour.com/data-engineering](https://chrisdamour.com/data-engineering/) covers what v1 does, the decisions behind it and what the data showed.
+
 ## Real vs. synthetic
 
 - **Real:** job postings, from the public [USAJOBS Historic JOA API](https://developer.usajobs.gov/) (no key required). Every posting in this project is a real announcement.
@@ -173,9 +175,9 @@ erDiagram
 
 | Release | Scope | Status |
 |---|---|---|
-| v1 | Ingestion, raw layer, staging, mapping seeds, requisition models, tests and docs | Built; write-up in progress |
-| v2 | Synthetic workforce (ATS and HRIS extracts with planted effects and injected data problems), funnel and workforce metrics, snapshots and incremental models | Designed |
-| v3 | Row- and column-level security; job architecture owned in a Google Sheet and synced with Fivetran | Planned |
+| v1 | Ingestion, raw layer, staging, mapping seeds, requisition models, tests and docs | Built; [write-up](https://chrisdamour.com/data-engineering/) published |
+| v2 | Synthetic workforce (ATS and HRIS extracts with planted effects and injected data problems), funnel and workforce metrics, snapshots and incremental models; adds O*NET occupational skills | Designed |
+| v3 | Row-level and column-level security; job architecture owned in a Google Sheet and synced with Fivetran | Planned |
 
 Current data: 327,739 Navy postings opened January 2017 to December 2026, of which 37,895 belong to the company's four commands.
 
