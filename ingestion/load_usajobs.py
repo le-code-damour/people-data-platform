@@ -46,6 +46,12 @@ def month_windows(start: date, end: date) -> Iterator[tuple[date, date]]:
 
 def resolve_start(raw: RawLayer, department_code: str, explicit_start: date | None,
                   lookback_days: int) -> date:
+    """Choose the first open date to load.
+
+    An explicit start wins. Otherwise restart `lookback_days` before the last
+    succeeded window, because postings opened recently can still change status;
+    with no successful load yet, backfill from 2017.
+    """
     if explicit_start:
         return explicit_start
     last_end = raw.last_succeeded_window_end(SOURCE_NAME, department_code)
@@ -56,6 +62,7 @@ def resolve_start(raw: RawLayer, department_code: str, explicit_start: date | No
 
 def to_raw_row(posting: dict[str, Any], department_code: str, load_id: str,
                extracted_at: datetime) -> dict[str, Any]:
+    """Wrap one API posting, unchanged, with the keys and load metadata the raw table needs."""
     return {
         "control_number": int(posting["usajobsControlNumber"]),
         "position_open_date": posting.get("positionOpenDate"),
@@ -68,6 +75,7 @@ def to_raw_row(posting: dict[str, Any], department_code: str, load_id: str,
 
 def run(project_id: str, department_code: str, start: date | None, end: date,
         lookback_days: int) -> None:
+    """Load each month window in order, logging every outcome and stopping at the first failure."""
     os.environ.setdefault("GOOGLE_CLOUD_PROJECT", project_id)  # silences google-auth's warning
     raw = RawLayer(bigquery.Client(project=project_id), RawTables(project_id=project_id))
     raw.ensure_tables()
@@ -103,6 +111,7 @@ def run(project_id: str, department_code: str, start: date | None, end: date,
 
 
 def main() -> None:
+    """Parse command-line arguments and run the load."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", default=os.environ.get("GCP_PROJECT_ID", DEFAULT_PROJECT_ID))
     parser.add_argument("--department", default=DEFAULT_DEPARTMENT_CODE)

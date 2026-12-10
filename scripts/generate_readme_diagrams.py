@@ -37,24 +37,26 @@ LAYERS = {
 
 
 def node_layer(node: dict[str, Any]) -> str:
+    """Return the node's layer: source, seed, or its folder under models/."""
     if node["resource_type"] in ("source", "seed"):
-        return node["resource_type"]
-    return node["fqn"][1]  # e.g. ["people_data_platform", "staging", ...]
+        return str(node["resource_type"])
+    return str(node["fqn"][1])  # e.g. ["people_data_platform", "staging", ...]
 
 
 def node_label(node: dict[str, Any]) -> str:
+    """Return the text shown in the diagram: dataset.table for sources, flagging ephemeral models."""
     if node["resource_type"] == "source":
         return f"{node['schema']}.{node['name']}"
     if node.get("config", {}).get("materialized") == "ephemeral":
         return f"{node['name']} (ephemeral)"
-    return node["name"]
+    return str(node["name"])
 
 
 def mermaid_id(node: dict[str, Any]) -> str:
     """Short, readable node ID: the model or seed name, or src_<source>_<table>."""
     if node["resource_type"] == "source":
         return f"src_{node['source_name']}_{node['name']}"
-    return node["name"]
+    return str(node["name"])
 
 
 def build_mermaid(manifest: dict[str, Any]) -> str:
@@ -90,7 +92,13 @@ def build_mermaid(manifest: dict[str, Any]) -> str:
 
 
 def build_mart_erd(manifest: dict[str, Any]) -> str:
-    """Return a Mermaid ER diagram of the marts, keyed by the models' dbt tests."""
+    """Return a Mermaid ER diagram of the marts, keyed by the models' dbt tests.
+
+    A `unique` test marks a key: the first unique column in a model is its primary
+    key (PK), any other is an alternate key (UK). A `relationships` test between two
+    marts marks a foreign key (FK) and draws the line. Only columns with a
+    `data_type` in the YAML are listed, so the diagram shows the important columns.
+    """
     nodes = manifest["nodes"]
     marts = {
         uid: node for uid, node in nodes.items()
@@ -144,6 +152,7 @@ def build_mart_erd(manifest: dict[str, Any]) -> str:
 
 
 def replace_between_markers(text: str, content: str, markers: tuple[str, str]) -> str:
+    """Replace everything between the two HTML comment markers with a Mermaid block."""
     start_marker, end_marker = markers
     start = text.index(start_marker) + len(start_marker)
     end = text.index(end_marker)
@@ -151,6 +160,7 @@ def replace_between_markers(text: str, content: str, markers: tuple[str, str]) -
 
 
 def main() -> None:
+    """Parse the dbt project and rewrite both diagrams in README.md."""
     subprocess.run(["dbt", "parse", "--quiet"], cwd=REPO_ROOT / "transform", check=True)
     manifest = json.loads(MANIFEST_PATH.read_text())
     readme = README_PATH.read_text()

@@ -1,5 +1,5 @@
-# Checks that run on every push and pull request. No cloud access: Python tests,
-# lint, dbt project validation, and a check that the README's diagrams
+# Checks that run on every push and pull request. No cloud access: lint, type
+# check, Python tests, dbt project validation, and a check that the README's diagrams
 # match the dbt project.
 name: CI
 
@@ -24,6 +24,9 @@ jobs:
 
       - name: Lint
         run: uv run ruff check .
+
+      - name: Type check (mypy, strict)
+        run: uv run mypy
 
       - name: Python tests
         run: uv run pytest

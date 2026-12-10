@@ -1,3 +1,5 @@
+from typing import Any
+
 from scripts.generate_readme_diagrams import (
     LINEAGE_MARKERS,
     build_mart_erd,
@@ -6,7 +8,7 @@ from scripts.generate_readme_diagrams import (
 )
 
 
-def test_build_mermaid_groups_layers_and_draws_edges():
+def test_build_mermaid_groups_layers_and_draws_edges() -> None:
     manifest = {
         "sources": {
             "source.p.usajobs.postings": {
@@ -30,7 +32,7 @@ def test_build_mermaid_groups_layers_and_draws_edges():
     assert "unique_x" not in diagram  # tests are not drawn
 
 
-def test_replace_between_markers_keeps_surrounding_text():
+def test_replace_between_markers_keeps_surrounding_text() -> None:
     text = "before\n<!-- lineage:start -->\nold\n<!-- lineage:end -->\nafter"
     result = replace_between_markers(text, "flowchart LR", LINEAGE_MARKERS)
     assert result.startswith("before\n<!-- lineage:start -->\n```mermaid\nflowchart LR\n```\n")
@@ -38,9 +40,10 @@ def test_replace_between_markers_keeps_surrounding_text():
     assert "old" not in result
 
 
-def test_build_mart_erd_uses_tests_for_keys_and_relationships():
+def test_build_mart_erd_uses_tests_for_keys_and_relationships() -> None:
     fact, dim = "model.p.fct_orders", "model.p.dim_customer"
-    def model(name, columns):
+
+    def model(name: str, columns: dict[str, str | None]) -> dict[str, Any]:
         return {"resource_type": "model", "name": name, "fqn": ["p", "marts", name],
                 "columns": {c: {"name": c, "data_type": t} for c, t in columns.items()}}
     manifest = {"nodes": {

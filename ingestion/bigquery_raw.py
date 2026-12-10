@@ -48,6 +48,8 @@ LOAD_LOG_SCHEMA = [
 
 @dataclass(frozen=True)
 class RawTables:
+    """Fully qualified names of the raw dataset and its two tables."""
+
     project_id: str
     dataset_id: str = "raw_usajobs"
     postings_table: str = "historicjoa_postings"
@@ -63,11 +65,14 @@ class RawTables:
 
 
 class RawLayer:
+    """Creates the raw tables, appends postings and records each load window's outcome."""
+
     def __init__(self, client: bigquery.Client, tables: RawTables) -> None:
         self.client = client
         self.tables = tables
 
     def ensure_tables(self) -> None:
+        """Create the dataset and tables if missing (postings partitioned by open month)."""
         dataset = bigquery.Dataset(f"{self.tables.project_id}.{self.tables.dataset_id}")
         dataset.location = DATASET_LOCATION
         dataset.description = "Raw USAJOBS data, loaded unchanged and append-only."
@@ -86,6 +91,7 @@ class RawLayer:
         self.client.create_table(load_log, exists_ok=True)
 
     def last_succeeded_window_end(self, source: str, department_code: str) -> date | None:
+        """Return the end date of the latest succeeded window, or None before the first load."""
         query = f"""
             SELECT MAX(window_end) AS last_window_end
             FROM `{self.tables.load_log_ref}`
@@ -97,9 +103,11 @@ class RawLayer:
             bigquery.ScalarQueryParameter("department_code", "STRING", department_code),
         ])
         rows = list(self.client.query(query, job_config=job_config).result())
-        return rows[0]["last_window_end"] if rows else None
+        last_window_end: date | None = rows[0]["last_window_end"] if rows else None
+        return last_window_end
 
     def append_postings(self, rows: list[dict[str, Any]], job_id: str) -> int:
+        """Append raw posting rows in one load job; return the number of rows written."""
         if not rows:
             return 0
         job = self._run_load(rows, self.tables.postings_ref, POSTINGS_SCHEMA, job_id)
@@ -119,7 +127,10 @@ class RawLayer:
                 rows, table_ref, job_config=self._append_config(schema), job_id=job_id
             )
         except Conflict:
-            job = self.client.get_job(job_id, location=DATASET_LOCATION)
+            existing_job = self.client.get_job(job_id, location=DATASET_LOCATION)
+            if not isinstance(existing_job, bigquery.LoadJob):
+                raise TypeError(f"Job {job_id} exists but is not a load job") from None
+            job = existing_job
         job.result()
         return job
 
@@ -128,6 +139,7 @@ class RawLayer:
         window_start: date, window_end: date, rows_loaded: int | None, status: str,
         started_at: datetime, finished_at: datetime, error_message: str | None = None,
     ) -> None:
+        """Append one load_log row; the job ID includes the status so each outcome loads once."""
         row = {
             "load_id": load_id,
             "source": source,

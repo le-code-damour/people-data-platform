@@ -26,12 +26,16 @@ USER_AGENT = "people-data-platform/0.1 (data pipeline)"
 
 @dataclass(frozen=True)
 class ClientSettings:
+    """Timeouts, retry count and the pause between pages (to be polite to the API)."""
+
     request_timeout_seconds: float = 90.0
     max_attempts: int = 5
     pause_between_pages_seconds: float = 0.5
 
 
 class UsajobsClient:
+    """Pages through Historic JOA results with retries and a generic User-Agent."""
+
     def __init__(self, settings: ClientSettings | None = None) -> None:
         self.settings = settings or ClientSettings()
         self.session = requests.Session()
@@ -56,6 +60,7 @@ class UsajobsClient:
                 time.sleep(self.settings.pause_between_pages_seconds)
 
     def _get_page(self, path: str, params: dict[str, str] | None) -> dict[str, Any]:
+        """Fetch one page, retrying network errors, HTTP errors and bad JSON with backoff."""
         url = BASE_URL + path
         for attempt in range(1, self.settings.max_attempts + 1):
             try:
@@ -63,7 +68,8 @@ class UsajobsClient:
                     url, params=params, timeout=self.settings.request_timeout_seconds
                 )
                 response.raise_for_status()
-                return response.json()
+                page: dict[str, Any] = response.json()
+                return page
             except (requests.RequestException, ValueError) as error:
                 if attempt == self.settings.max_attempts:
                     raise
