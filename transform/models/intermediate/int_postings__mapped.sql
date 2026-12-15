@@ -171,6 +171,11 @@ final as (
         company_postings.total_openings_raw,
         coalesce(company_postings.total_openings, openings_text.openings_estimate, 1)
             as openings_to_fill,
+        case
+            when company_postings.total_openings is not null then 'posted'
+            when openings_text.openings_estimate is not null then 'estimated'
+            else 'defaulted'
+        end as openings_source,
         company_postings.total_openings is null
             and openings_text.openings_estimate is null as is_openings_imputed,
 

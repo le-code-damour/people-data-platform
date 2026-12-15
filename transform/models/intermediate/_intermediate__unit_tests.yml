@@ -1,0 +1,37 @@
+unit_tests:
+  - name: openings_and_hourly_pay
+    description: >
+      Openings: a posted count is kept (source posted), "few" uses the seed's
+      estimate (source estimated, not flagged as imputed), blank becomes 1 (source
+      defaulted, flagged as imputed). Hourly pay is annualized at 2087 hours.
+      Postings from agencies outside the company are dropped.
+    model: int_postings__mapped
+    given:
+      - input: ref('stg_usajobs__postings')
+        rows:
+          - {usajobs_control_number: 1, hiring_agency_code: NV24, total_openings: 3, total_openings_category: null, salary_type: Per Year, minimum_salary: 80000}
+          - {usajobs_control_number: 2, hiring_agency_code: NV24, total_openings: null, total_openings_category: few, salary_type: Per Hour, minimum_salary: 40}
+          - {usajobs_control_number: 3, hiring_agency_code: NV24, total_openings: null, total_openings_category: null, salary_type: Per Year, minimum_salary: 90000}
+          - {usajobs_control_number: 4, hiring_agency_code: XX99, total_openings: 1, total_openings_category: null, salary_type: Per Year, minimum_salary: 50000}
+      - input: ref('map_agency_business_unit')
+        rows:
+          - {agency_code: NV24, business_unit_code: SHIP}
+      - input: ref('map_openings_text')
+        rows:
+          - {openings_text: few, openings_estimate: 2}
+      # Every other input the model reads must be listed, even if empty.
+      - {input: ref('stg_usajobs__posting_job_series'), rows: []}
+      - {input: ref('map_series_job_architecture'), rows: []}
+      - {input: ref('stg_usajobs__posting_hiring_paths'), rows: []}
+      - {input: ref('map_hiring_path_audience'), rows: []}
+      - {input: ref('stg_usajobs__posting_locations'), rows: []}
+      - {input: ref('map_state_region'), rows: []}
+      - {input: ref('map_pay_plan_grade_equivalence'), rows: []}
+      - {input: ref('map_level'), rows: []}
+      - {input: ref('map_clearance_level'), rows: []}
+      - {input: ref('map_requisition_status'), rows: []}
+    expect:
+      rows:
+        - {usajobs_control_number: 1, openings_to_fill: 3, openings_source: posted, is_openings_imputed: false, annual_minimum_salary: 80000}
+        - {usajobs_control_number: 2, openings_to_fill: 2, openings_source: estimated, is_openings_imputed: false, annual_minimum_salary: 83480}
+        - {usajobs_control_number: 3, openings_to_fill: 1, openings_source: defaulted, is_openings_imputed: true, annual_minimum_salary: 90000}

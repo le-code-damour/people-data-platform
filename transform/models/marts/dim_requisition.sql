@@ -22,6 +22,7 @@ select
     requisition_status,
     is_outcome_known,
     is_openings_imputed,
+    openings_source,
 
     level_max_code,
     pay_plan,

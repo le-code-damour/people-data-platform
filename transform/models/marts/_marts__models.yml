@@ -61,7 +61,7 @@ models:
         data_type: date
       - name: openings_to_fill
         data_type: int64
-        description: Posted openings, a Few/Many estimate, or 1 when blank (see is_openings_imputed).
+        description: Posted openings, a Few/Many estimate, or 1 when blank (see dim_requisition.openings_source).
       - name: days_open
         data_type: int64
         description: Days from open date to close date.
@@ -96,6 +96,14 @@ models:
         data_type: string
       - name: requisition_status
         data_type: string
+      - name: openings_source
+        description: >
+          Where the fact's openings_to_fill came from: posted, estimated (Few/Many)
+          or defaulted (blank, set to 1).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['posted', 'estimated', 'defaulted']
 
   - name: dim_business_unit
     description: The company's four business units.

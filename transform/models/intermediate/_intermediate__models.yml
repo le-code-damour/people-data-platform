@@ -38,9 +38,21 @@ models:
       - name: clearance_level_name
         data_tests: [not_null]
       - name: openings_to_fill
-        description: Posted number, Few/Many estimate, or 1 when blank (see is_openings_imputed).
+        description: Posted number, Few/Many estimate, or 1 when blank (see openings_source).
         data_tests: [not_null]
+      - name: openings_source
+        description: >
+          Where openings_to_fill came from: posted (a number on the posting), estimated
+          ("Few" or "Many" converted with map_openings_text) or defaulted (blank, set to 1).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['posted', 'estimated', 'defaulted']
       - name: is_openings_imputed
+        description: >
+          True only when openings were blank and defaulted to 1. Few/Many estimates are
+          not flagged; use openings_source = 'posted' for counts taken from the posting.
         data_tests: [not_null]
       - name: requisition_status
         data_tests: [not_null]

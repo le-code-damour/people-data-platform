@@ -216,6 +216,8 @@ uv run dbt build
 uv run dbt docs generate && uv run dbt docs serve   # model docs and lineage graph
 ```
 
+`dbt build` also runs the dbt unit tests (`uv run dbt test --select test_type:unit` alone). They check model logic against small made-up inputs, such as how blank or "Few" openings are filled in, and they run in BigQuery, so CI (which has no cloud credentials) can't run them.
+
 Python tests, linting and type checking: `uv run pytest`, `uv run ruff check .` and `uv run mypy` (strict; CI runs these, plus `dbt parse` and the lineage diagram check, on every push; no cloud credentials needed).
 
 Regenerate the README diagrams after changing models: `uv run python scripts/generate_readme_diagrams.py`
