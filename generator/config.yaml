@@ -18,6 +18,12 @@ window:
 company:
   starting_headcount: 20000          # judgment (decided Dec 5, 2026)
   starting_mix: data                 # business unit x job family x level from 2017-2019 postings
+  starting_tenure:
+    source: BLS Employee Tenure, table 1, median years with current employer by age, January 2016
+    # Median years per demographics.age_bands (20-24, 25-34, 35-44, 45-54, 55-64, 65+).
+    median_years_by_age_band: [1.3, 2.8, 4.9, 7.9, 10.1, 10.3]
+    distribution: exponential        # judgment: many short tenures, a long tail
+    earliest_start_age: 20           # judgment: nobody started before age 20
 
 requisitions:
   unknown_outcome_fill_probability:  # "under review" and "closed" postings
@@ -241,6 +247,19 @@ demographics:
   source: BLS Current Population Survey 2025 annual averages, tables 11 and 11b
   declined_to_state: 0.03            # judgment ("a few percent")
   gender_non_disclosed: 0.02         # judgment
+  # First names come from the list matching the recorded gender ("Not disclosed" draws from both).
+  name_from_other_gender_list: 0.01  # judgment: a small share whose name doesn't match the recorded gender
+  minimum_age_by_level:              # judgment: ages are drawn from CPS bands at or above these
+    L1: 20
+    L2: 20
+    L3: 22
+    L4: 22
+    L5: 24
+    L6: 26
+    L7: 28
+    L8: 30
+    L9: 33
+    L10: 38
   # Occupation group per job function (approved Dec 17, 2026).
   occupation_group_by_job_function:
     Engineering: architecture_engineering

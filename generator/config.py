@@ -177,8 +177,16 @@ class Window:
 
 
 @dataclass(frozen=True)
+class StartingTenure:
+    median_years_by_age_band: tuple[float, ...]
+    """One median per demographics.age_bands entry (BLS Employee Tenure, January 2016)."""
+    earliest_start_age: int
+
+
+@dataclass(frozen=True)
 class Company:
     starting_headcount: int
+    starting_tenure: StartingTenure
 
 
 @dataclass(frozen=True)
@@ -334,6 +342,8 @@ class OccupationGroup:
 class Demographics:
     declined_to_state: float
     gender_non_disclosed: float
+    name_from_other_gender_list: float
+    minimum_age_by_level: dict[str, int]
     occupation_group_by_job_function: dict[str, str]
     occupation_groups: dict[str, OccupationGroup]
     age_bands: tuple[tuple[int, int], ...]
@@ -421,6 +431,35 @@ def _parse_window(raw: Mapping[str, Any]) -> Window:
     if not window.start < window.in_process_after <= window.end:
         raise ConfigError("window: expected start < in_process_after <= end")
     return window
+
+
+def _parse_company(raw: Mapping[str, Any], demographics: Demographics) -> Company:
+    path = "company."
+    section = _section(raw, "company", "")
+    tenure = _section(section, "starting_tenure", path)
+    tenure_path = f"{path}starting_tenure."
+    if tenure.get("distribution") != "exponential":
+        raise ConfigError(f"{tenure_path}distribution: only 'exponential' is supported")
+    medians = tenure.get("median_years_by_age_band")
+    if (
+        not isinstance(medians, list)
+        or len(medians) != len(demographics.age_bands)
+        or not all(
+            isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+            for value in medians
+        )
+    ):
+        raise ConfigError(
+            f"{tenure_path}median_years_by_age_band: expected {len(demographics.age_bands)} "
+            "positive numbers, one per age band"
+        )
+    return Company(
+        starting_headcount=_integer(section, "starting_headcount", path),
+        starting_tenure=StartingTenure(
+            median_years_by_age_band=tuple(float(value) for value in medians),
+            earliest_start_age=_integer(tenure, "earliest_start_age", tenure_path),
+        ),
+    )
 
 
 def _parse_requisitions(raw: Mapping[str, Any]) -> Requisitions:
@@ -726,9 +765,22 @@ def _parse_demographics(raw: Mapping[str, Any]) -> Demographics:
     if unmapped:
         raise ConfigError(f"{path}occupation_group_by_job_function: groups without CPS data {unmapped}")
 
+    minimum_ages_raw = _section(section, "minimum_age_by_level", path)
+    _require_keys(minimum_ages_raw, LEVEL_CODES, f"{path}minimum_age_by_level")
+    minimum_ages = {
+        str(level): _integer(minimum_ages_raw, level, f"{path}minimum_age_by_level.")
+        for level in minimum_ages_raw
+    }
+    oldest = max(high for _, high in age_bands)
+    too_old = sorted(level for level, age in minimum_ages.items() if age > oldest)
+    if too_old:
+        raise ConfigError(f"{path}minimum_age_by_level: above the oldest age band for {too_old}")
+
     return Demographics(
         declined_to_state=_probability(section, "declined_to_state", path),
         gender_non_disclosed=_probability(section, "gender_non_disclosed", path),
+        name_from_other_gender_list=_probability(section, "name_from_other_gender_list", path),
+        minimum_age_by_level=minimum_ages,
         occupation_group_by_job_function=group_by_function,
         occupation_groups=groups,
         age_bands=age_bands,
@@ -803,12 +855,11 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
     """Validate a parsed config mapping; ``config_dir`` resolves relative file paths."""
     grade_spans = _section(raw, "grade_spans", "")
     rehires = _section(raw, "rehires", "")
+    demographics = _parse_demographics(raw)
     return GeneratorConfig(
         random_seed=_integer(raw, "random_seed", ""),
         window=_parse_window(raw),
-        company=Company(
-            starting_headcount=_integer(_section(raw, "company", ""), "starting_headcount", "company.")
-        ),
+        company=_parse_company(raw, demographics),
         requisitions=_parse_requisitions(raw),
         applicants=_parse_applicants(raw),
         internal_candidates=_parse_internal(raw),
@@ -829,7 +880,7 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
             new_id_share=_probability(rehires, "new_id_share", "rehires."),
         ),
         managers=_parse_managers(raw),
-        demographics=_parse_demographics(raw),
+        demographics=demographics,
         work_arrangement=_parse_work_arrangement(raw),
         planted_effects=_parse_planted_effects(raw),
         injected_issues=_parse_injected_issues(raw),

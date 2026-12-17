@@ -1,8 +1,9 @@
 """Synthetic people: IDs, names, emails and demographics.
 
-Names come from Faker's U.S. name lists (weighted by frequency) and are drawn
-independently of every demographic attribute, so nothing about a person can be
-inferred from their name. Email domains use the reserved ``.example`` top-level
+Names come from Faker's U.S. name lists (weighted by frequency). First names
+follow the recorded gender, except for a small configured share drawn from the
+other list (people whose name doesn't match the gender they identify as);
+"Not disclosed" draws from both lists. Names are never tied to ethnicity. Email domains use the reserved ``.example`` top-level
 domain (RFC 2606), which no real organization can own.
 
 Demographics follow BLS Current Population Survey 2025 shares for the
@@ -23,7 +24,7 @@ import numpy.typing as npt
 import pandas as pd
 from faker.providers.person.en_US import Provider as UsPersonProvider
 
-from generator.config import Demographics, OccupationGroup
+from generator.config import Company, Demographics, OccupationGroup
 
 WORK_EMAIL_DOMAIN = "company.example"
 PERSONAL_EMAIL_DOMAINS: tuple[str, ...] = ("mail.example", "inbox.example", "post.example")
@@ -106,8 +107,18 @@ def _pool(weights: Mapping[str, float]) -> NamePool:
 
 
 @cache
+def female_first_name_pool() -> NamePool:
+    return _pool({name: float(weight) for name, weight in UsPersonProvider.first_names_female.items()})
+
+
+@cache
+def male_first_name_pool() -> NamePool:
+    return _pool({name: float(weight) for name, weight in UsPersonProvider.first_names_male.items()})
+
+
+@cache
 def first_name_pool() -> NamePool:
-    """All U.S. first names, female and male lists combined (independent of gender)."""
+    """Female and male lists combined, for people who don't disclose gender."""
     combined: dict[str, float] = {}
     for source in (UsPersonProvider.first_names_female, UsPersonProvider.first_names_male):
         for name, weight in source.items():
@@ -120,12 +131,34 @@ def last_name_pool() -> NamePool:
     return _pool({name: float(weight) for name, weight in UsPersonProvider.last_names.items()})
 
 
-def draw_names(rng: np.random.Generator, count: int) -> pd.DataFrame:
+def draw_names(
+    rng: np.random.Generator, genders: pd.Series, name_from_other_gender_list: float
+) -> pd.DataFrame:
+    """First and last names for each person (same index as ``genders``)."""
+    gender_values = genders.to_numpy(dtype=np.str_)
+    switched = rng.random(len(gender_values)) < name_from_other_gender_list
+    list_gender = gender_values.copy()
+    list_gender[switched & (gender_values == GENDER_FEMALE)] = GENDER_MALE
+    list_gender[switched & (gender_values == GENDER_MALE)] = GENDER_FEMALE
+
+    first_names = np.empty(len(gender_values), dtype=object)
+    pools = {
+        GENDER_FEMALE: female_first_name_pool(),
+        GENDER_MALE: male_first_name_pool(),
+        GENDER_NOT_DISCLOSED: first_name_pool(),
+    }
+    unknown = sorted(set(list_gender) - set(pools))
+    if unknown:
+        raise ValueError(f"unknown genders {unknown}")
+    for gender, pool in pools.items():
+        selected = np.flatnonzero(list_gender == gender)
+        first_names[selected] = pool.draw(rng, len(selected))
     return pd.DataFrame(
         {
-            "first_name": first_name_pool().draw(rng, count),
-            "last_name": last_name_pool().draw(rng, count),
-        }
+            "first_name": first_names.astype(str),
+            "last_name": last_name_pool().draw(rng, len(gender_values)),
+        },
+        index=genders.index,
     )
 
 
@@ -254,3 +287,27 @@ def draw_ages(
             drawn[selected] = rng.integers(band_lows, highs[bands] + 1)
         ages.loc[positions] = drawn
     return ages
+
+
+def minimum_ages_for_levels(level_codes: pd.Series, demographics: Demographics) -> pd.Series:
+    """Each person's minimum age from their level (for ``draw_ages``)."""
+    return level_codes.map(demographics.minimum_age_by_level).astype("int64")
+
+
+def draw_starting_tenure_years(
+    rng: np.random.Generator, ages: pd.Series, company: Company, demographics: Demographics
+) -> pd.Series:
+    """Years with the company on the start date for the starting workforce.
+
+    Exponential draws around the BLS median tenure for each person's age band,
+    capped so nobody started before ``earliest_start_age``.
+    """
+    medians = np.array(company.starting_tenure.median_years_by_age_band, dtype=np.float64)
+    band_highs = np.array([band[1] for band in demographics.age_bands], dtype=np.int64)
+    age_values = ages.to_numpy(dtype=np.int64)
+    band_indexes = np.minimum(np.searchsorted(band_highs, age_values), len(band_highs) - 1)
+    scales = medians[band_indexes] / np.log(2.0)
+    tenure = rng.exponential(scales)
+    longest_possible = np.maximum(age_values - company.starting_tenure.earliest_start_age, 0)
+    capped = np.minimum(tenure, longest_possible + rng.random(len(age_values)))
+    return pd.Series(np.round(capped, 3), index=ages.index)
