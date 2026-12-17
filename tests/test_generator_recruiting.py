@@ -1,4 +1,4 @@
-"""Tests for openings: IDs, approved dates and fill decisions."""
+"""Tests for openings and the external applicant funnel."""
 
 from __future__ import annotations
 
@@ -7,9 +7,15 @@ import pandas as pd
 import pytest
 
 from generator.config import GeneratorConfig, load_config
+from generator.funnel import (
+    OUTCOME_HIRED,
+    assign_fill_types,
+    mean_applicants_per_opening,
+    run_external_funnel,
+)
 from generator.inputs import prepare_requisitions
 from generator.recruiting import build_openings
-from tests.generator_fixtures import requisition_row
+from tests.generator_fixtures import company_requisitions, requisition_row
 
 
 @pytest.fixture(scope="module")
@@ -86,3 +92,50 @@ def test_long_open_postings_approve_openings_in_stages(config: GeneratorConfig) 
     ordinary = openings[openings["usajobs_control_number"] == 2]
     lead = (ordinary["position_open_date"] - ordinary["approved_date"]).dt.days
     assert (~ordinary["is_staged_approval"]).all() and lead.between(0, 14).all()
+
+
+def test_applicant_means_average_the_company_target(config: GeneratorConfig) -> None:
+    requisitions = _requisitions(
+        config,
+        requisition_row(1, job_function="Engineering", posting_audience="Open", openings_to_fill=2),
+        requisition_row(2, job_function="Engineering", posting_audience="Restricted"),
+        requisition_row(3, job_function="Business Operations", posting_audience="Restricted"),
+    )
+    means = mean_applicants_per_opening(requisitions, config)
+    openings = requisitions["openings_to_fill"]
+    assert (means * openings).sum() / openings.sum() == pytest.approx(70.0)
+    by_id = means.set_axis(requisitions["usajobs_control_number"])
+    assert by_id[1] / by_id[2] == pytest.approx(3.0)
+    # Gem: Engineering 0.2% vs Operations 0.8% Application -> Hire, so 4x the applicants.
+    assert by_id[2] / by_id[3] == pytest.approx(4.0)
+
+
+def test_external_funnel_fills_external_openings(config: GeneratorConfig) -> None:
+    rng = np.random.default_rng(5)
+    requisitions = prepare_requisitions(company_requisitions(), config)
+    openings = build_openings(rng, requisitions, config)
+    openings["fill_type"] = assign_fill_types(rng, openings, config)
+    result = run_external_funnel(rng, requisitions, openings, config)
+    applications = result.applications
+
+    external = int(openings["fill_type"].eq("external").sum())
+    hires = int(applications["outcome"].eq(OUTCOME_HIRED).sum())
+    assert hires + result.unfilled_external_openings == external
+    assert result.unfilled_external_openings <= max(1, external // 50)
+
+    hires_by_requisition = (
+        applications[applications["outcome"].eq(OUTCOME_HIRED)]
+        .groupby("usajobs_control_number")
+        .size()
+    )
+    needed = openings[openings["fill_type"].eq("external")].groupby("usajobs_control_number").size()
+    assert (hires_by_requisition.reindex(needed.index, fill_value=0) <= needed).all()
+
+    offered = applications[applications["offer_date"].notna()]
+    assert (offered["offer_date"] > offered["interview_date"]).all()
+    assert (offered["interview_date"] > offered["hiring_manager_review_date"]).all()
+    assert (applications["outcome_date"] > applications["application_date"]).all()
+    closes = applications["usajobs_control_number"].map(
+        requisitions.set_index("usajobs_control_number")["position_close_date"]
+    )
+    assert (applications["application_date"] <= closes).all()

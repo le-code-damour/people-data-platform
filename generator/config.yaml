@@ -108,6 +108,23 @@ funnel_external:
   cleared_first_screen_multiplier:
     value: 1.5
     basis: judgment
+  # Gem's Pre-onsite -> Interview (20%) covers two stages here. PROPOSED (awaiting Chris).
+  recruiter_screen_pass: 0.50
+  hiring_manager_review_pass: 0.40
+  # Share of candidates leaving at each stage who withdraw rather than being rejected.
+  # PROPOSED (awaiting Chris); offer declines and clearance withdrawals are separate.
+  withdrawal_share_of_stage_exits: 0.15
+  # Applications arrive front-loaded across the open window: a Beta(1, b) fraction of it.
+  # PROPOSED (awaiting Chris): b = 3 puts the average application a quarter of the way in.
+  # Staged (long-open) postings receive applications evenly across the window.
+  arrival_beta_b: 3.0
+  # Share of the "hiring manager review -> interviews done" time spent in hiring manager
+  # review (PE4 lengthens this part). PROPOSED (awaiting Chris).
+  hiring_manager_review_share: 0.4
+  # The first pass is derived per requisition so expected hires = slack x external openings;
+  # short requisitions then source more applicants (top-ups). Higher slack means fewer
+  # top-up applicants but more offer-eligible finalists left Not selected. PROPOSED (awaiting Chris).
+  screen_pool_slack: 1.3
 
 stage_days:
   # Total days from application to offer acceptance, by job function (Gem 2025 average days to hire by department, 2024).

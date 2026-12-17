@@ -227,6 +227,12 @@ class FunnelExternal:
     offer_accept_default: float
     offer_accept_by_job_function: dict[str, float]
     cleared_first_screen_multiplier: float
+    recruiter_screen_pass: float
+    hiring_manager_review_pass: float
+    withdrawal_share_of_stage_exits: float
+    arrival_beta_b: float
+    hiring_manager_review_share: float
+    screen_pool_slack: float
 
     def offer_accept(self, job_function: str) -> float:
         return self.offer_accept_by_job_function.get(job_function, self.offer_accept_default)
@@ -532,6 +538,14 @@ def _parse_internal(raw: Mapping[str, Any]) -> InternalCandidates:
 def _parse_funnel(raw: Mapping[str, Any]) -> FunnelExternal:
     path = "funnel_external."
     section = _section(raw, "funnel_external", "")
+    split = _probability(section, "recruiter_screen_pass", path) * _probability(
+        section, "hiring_manager_review_pass", path
+    )
+    if not math.isclose(split, _probability(section, "screen_to_interview", path), abs_tol=1e-9):
+        raise ConfigError(
+            f"{path}: recruiter_screen_pass x hiring_manager_review_pass must equal "
+            "screen_to_interview"
+        )
     by_function = _numbers_by_key(section, "offer_accept_by_job_function", path, probabilities=True)
     _subset_of(by_function, JOB_FUNCTIONS, f"{path}offer_accept_by_job_function")
     return FunnelExternal(
@@ -544,6 +558,14 @@ def _parse_funnel(raw: Mapping[str, Any]) -> FunnelExternal:
             "value",
             f"{path}cleared_first_screen_multiplier.",
         ),
+        recruiter_screen_pass=_probability(section, "recruiter_screen_pass", path),
+        hiring_manager_review_pass=_probability(section, "hiring_manager_review_pass", path),
+        withdrawal_share_of_stage_exits=_probability(
+            section, "withdrawal_share_of_stage_exits", path
+        ),
+        arrival_beta_b=_positive(section, "arrival_beta_b", path),
+        hiring_manager_review_share=_probability(section, "hiring_manager_review_share", path),
+        screen_pool_slack=_positive(section, "screen_pool_slack", path),
     )
 
 
