@@ -47,6 +47,7 @@ flowchart LR
   subgraph seed["Mapping seeds"]
     map_agency_business_unit["map_agency_business_unit"]
     map_clearance_level["map_clearance_level"]
+    map_grade_corrections["map_grade_corrections"]
     map_hiring_path_audience["map_hiring_path_audience"]
     map_level["map_level"]
     map_openings_text["map_openings_text"]
@@ -92,6 +93,7 @@ flowchart LR
   map_agency_business_unit --> dim_business_unit
   map_agency_business_unit --> int_postings__mapped
   map_clearance_level --> int_postings__mapped
+  map_grade_corrections --> int_postings__mapped
   map_hiring_path_audience --> int_postings__mapped
   map_level --> dim_level
   map_level --> int_postings__mapped
