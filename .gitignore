@@ -29,6 +29,7 @@ logs/
 
 # Local data pulls and secrets: never commit
 data/raw/
+generator/.cache/
 .env
 *.env
 *credentials*.json

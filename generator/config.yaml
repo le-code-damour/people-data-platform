@@ -1,0 +1,307 @@
+# Synthetic workforce generator configuration.
+#
+# Every parameter says where its value comes from:
+#   source: a published report or public dataset (see the generator README for full citations)
+#   judgment: a choice made for this project where no credible published figure exists
+#   data: derived from this project's real USAJOBS postings
+# Change values here, never in code.
+
+random_seed: 20261217
+
+window:
+  start: 2017-01-01
+  end: 2026-12-31
+  # Postings opened on or after this date are still in process when the data ends:
+  # no fills by chance, applications left in progress.
+  in_process_after: 2026-09-01     # judgment ("last few months of 2026")
+
+company:
+  starting_headcount: 20000          # judgment (decided Dec 5, 2026)
+  starting_mix: data                 # business unit x job family x level from 2017-2019 postings
+
+requisitions:
+  unknown_outcome_fill_probability:  # "under review" and "closed" postings
+    value: 0.5
+    basis: judgment                  # keeps headcount roughly level at ~15% separations
+  long_open_days: 180                # spec: 6-12 months open
+  opening_approval_lead_days: [0, 14]  # judgment: opening approved this many days before the posting opens
+
+applicants:
+  mean_per_opening_company:
+    value: 70
+    basis: judgment                  # within SmartRecruiters 2025 (74 per opening, U.S.)
+  open_to_restricted_ratio:
+    value: 3.0
+    basis: judgment
+  # Relative applicants per opening by job function, from Gem's 2025 department
+  # Application -> Hire rates (applicants per hire is proportional to 1 / rate).
+  gem_department_hire_rate:
+    source: Gem 2025 Recruiting Benchmarks Report, funnel passthrough by department (2024)
+    by_job_function:
+      Engineering: 0.002              # Engineering
+      Science & Research: 0.002       # Engineering
+      Data & Analytics: 0.002         # Data Science
+      People: 0.002                   # People/HR
+      Technology: 0.003               # IT/Infosec
+      Finance: 0.003                  # Finance
+      Security & Safety: 0.003        # Legal/Compliance
+      Legal: 0.003                    # Legal/Compliance
+      Facilities & Trades: 0.007      # Customer Service (no close match)
+      Business Operations: 0.008      # Operations
+      Program Management: 0.008       # Operations
+      Supply Chain: 0.008             # Operations
+      Procurement: 0.008              # Operations
+  lognormal_sigma: 0.6               # judgment: spread of applicants per opening
+  max_per_opening: 600               # judgment: cap on very large pools
+  # Share of external applications by source channel.
+  source_mix:
+    source: Gem 2025 Recruiting Benchmarks Report, applications by source channel (aggregate), pages 48 and 51
+    # External applicants only (internal candidates, 0.27% in Gem, are generated separately).
+    # Shares are renormalized to sum to 1. Gem prints no separate figures for agency,
+    # campus and organic search; the residual 0.63% covers all three.
+    shares:
+      job_board: 0.4898
+      company_marketing: 0.4112
+      direct_application: 0.0359
+      sourced: 0.0247
+      referral: 0.0164
+      career_site: 0.0130
+      agency: 0.0040                 # judgment: split of the 0.63% residual
+      campus_and_other: 0.0023       # judgment: split of the 0.63% residual
+  # How much more likely each source is to pass the first screen than a job-board applicant.
+  first_screen_multiplier:
+    source: Gem 2025 (sourced applicants 5x as likely to be hired as inbound, 2.0% vs 0.4%, page 75; referrals 1.64% of applications but 17.09% of hires, page 51)
+    by_source:
+      sourced: 5.0                   # matches Gem's sourced vs inbound hire ratio
+      referral: 8.0                  # judgment (Gem's shares imply ~10x the average applicant)
+      agency: 3.0                    # judgment
+
+internal_candidates:
+  share_of_hires:
+    source: Gem 2025 (internal 12.56% of hires overall; 8.68% Manufacturing; 16.66% at 5,000+ FTE companies)
+    restricted: 0.14                 # judgment
+    open: 0.07                       # judgment; company-wide about 12.3% (75% of openings are Restricted)
+  pass_rates:
+    basis: judgment                  # internal candidates are vetted in advance
+    hiring_manager_review: 0.70
+    interview_to_offer: 0.60
+    offer_accept: 0.95
+
+funnel_external:
+  source: Gem 2025 Recruiting Benchmarks Report, inbound candidates (2024)
+  # Application -> screen is derived per job function so expected hires fill the openings.
+  screen_to_interview: 0.20
+  interview_to_offer: 0.35
+  offer_accept_default: 0.84
+  offer_accept_by_job_function:     # Gem 2024 offer-accept by department
+    Engineering: 0.76
+    Science & Research: 0.76
+    Data & Analytics: 0.79
+    Finance: 0.88
+    Legal: 0.88
+  cleared_first_screen_multiplier:
+    value: 1.5
+    basis: judgment
+
+stage_days:
+  # Total days from application to offer acceptance, by job function (Gem 2025 average days to hire by department, 2024).
+  total_by_job_function:
+    source: Gem 2025 Recruiting Benchmarks Report, average days to hire by department (2024)
+    values:
+      Engineering: 53
+      Science & Research: 53
+      Data & Analytics: 43
+      People: 36
+      Technology: 58
+      Finance: 36
+      Security & Safety: 47
+      Legal: 47
+      Facilities & Trades: 26
+      Business Operations: 25
+      Program Management: 25
+      Supply Chain: 25
+      Procurement: 25
+  external_split:                    # judgment: share of the total spent in each stage
+    application_to_recruiter_screen: 0.20
+    recruiter_screen_to_hiring_manager_review: 0.15
+    hiring_manager_review_to_interviews_done: 0.40
+    interviews_to_offer: 0.15
+    offer_to_accepted: 0.10
+  internal_total_share: 0.60         # judgment: internal process takes 60% of the external total
+  internal_split:
+    hiring_manager_review: 0.30
+    interview: 0.45
+    offer: 0.15
+    acceptance: 0.10
+  lognormal_sigma: 0.5               # judgment: spread around each stage mean
+  notice_days:                       # spec: internal ~2 weeks, external 2-4 weeks
+    internal: 14
+    external: [14, 28]
+
+clearance:
+  source: DCSA industry processing times, fastest 90% of cases, Q1 FY2026 (presented to NISPPAC; reported by ClearanceJobs, Mar 19, 2026)
+  applicants_already_cleared:        # judgment; averages 50% Secret / 40% Top Secret
+    Secret: {Restricted: 0.55, Open: 0.30}
+    Top Secret: {Restricted: 0.45, Open: 0.20}
+  external_hire_path:                # judgment: shares of external hires
+    Secret: {already_cleared: 0.65, interim: 0.30, full_investigation: 0.05}
+    Top Secret: {already_cleared: 0.50, interim: 0.20, full_investigation: 0.30}
+  interim_wait_days: [14, 42]        # judgment (2-6 weeks)
+  full_investigation_mean_days:
+    Secret: 156
+    Top Secret: 227
+  withdraw_during_full_investigation: 0.10   # judgment
+  # Which hiring path each posted clearance follows (TS/SCI follows Top Secret).
+  process_by_clearance:              # judgment: Confidential and Unknown follow Secret
+    Secret: Secret
+    Top Secret: Top Secret
+    TS/SCI: Top Secret
+    Confidential: Secret
+    Unknown: Secret
+    None: none
+
+offers:
+  basis: judgment
+  # Offer / posting range midpoint, normal distribution truncated to the posted min and max.
+  premium_functions: [Engineering, Science & Research, Data & Analytics, Technology]
+  discount_functions: [Business Operations, Supply Chain, Procurement, Facilities & Trades]
+  compa_ratio:
+    premium: {mean: 1.04, sd: 0.09}
+    discount: {mean: 0.95, sd: 0.07}
+    other: {mean: 1.00, sd: 0.08}
+
+grade_spans:
+  basis: judgment
+  # Applied to the level span between a posting's entry level and the level of its highest grade.
+  one_step_lower_share: 0.70
+  wider_lowest_share: 0.50
+
+exits:
+  annual_rate:
+    value: 0.15
+    basis: judgment                  # balances real hiring volume at 20,000 employees
+  split:                             # judgment
+    voluntary: 0.70
+    involuntary: 0.20
+    other: 0.10
+  voluntary_shape_series: data/jolts_durable_goods_quits_rate.csv   # source: BLS JOLTS JTS320000000000000QUR
+  tenure_multiplier:                 # judgment; shape per the spec (higher in year one, lower after five years)
+    months_0_2: 1.0
+    months_3_11: 1.6
+    years_1_4: 1.0
+    years_5_plus: 0.7
+  recent_promotion_multiplier: 0.7   # judgment: promoted in the past 12 months
+  junior_levels_voluntary_multiplier: 1.2    # judgment: L1-L4
+  senior_levels_involuntary_multiplier: 1.3  # judgment: L7-L10
+  manager_effect_range: [0.85, 1.15]         # spec example (+/-15%)
+  other_by_age:                      # judgment: relative hazard of "other" exits (mostly retirement)
+    under_55: 0.4
+    55_to_61: 1.5
+    62_to_66: 5.0
+    67_plus: 8.0
+
+promotions:
+  source: ADP 2019 (8.9%), PwC Saratoga 2022 (13%), Lattice (9-15%) for the overall range
+  annual_rate_by_level:              # judgment: per-level values within the approved 8-12% junior / 3-5% senior; L10 is the top level
+    L1: 0.12
+    L2: 0.12
+    L3: 0.11
+    L4: 0.10
+    L5: 0.08
+    L6: 0.07
+    L7: 0.05
+    L8: 0.04
+    L9: 0.03
+    L10: 0.0
+  minimum_months_in_level: 12
+  pay_increase: [0.08, 0.12]         # spec
+
+transfers:
+  annual_rate: 0.05                  # judgment
+
+pay:
+  merit_month: 4
+  merit_mean: 0.03                   # spec
+  merit_sd: 0.01                     # judgment
+  below_midpoint_bonus: 0.01         # judgment
+  structure_adjustment: data         # bands move with the posted salary ranges each year
+
+rehires:
+  source: LinkedIn (4.5% of hires 2021; 3.9% 2019)
+  share_of_external_hires: 0.04      # approved range 3-5%; midpoint
+  new_id_share: 0.01                 # spec: injected issue, rehire given a new worker ID
+
+managers:
+  source: Gallup 2025 (median 5-6 reports, average 12.1); Pave 2024 (5.9 at 1,000+ employees)
+  span_min: 5
+  span_max: 12
+  target_span: 8                     # judgment (within the approved 5-12)
+
+demographics:
+  source: BLS Current Population Survey 2025 annual averages, tables 11 and 11b
+  declined_to_state: 0.03            # judgment ("a few percent")
+  gender_non_disclosed: 0.02         # judgment
+  # Occupation group per job function (approved Dec 17, 2026).
+  occupation_group_by_job_function:
+    Engineering: architecture_engineering
+    Science & Research: architecture_engineering
+    Technology: computer_mathematical
+    Data & Analytics: computer_mathematical
+    Business Operations: business_financial
+    Finance: business_financial
+    Program Management: business_financial
+    Procurement: business_financial
+    Supply Chain: logisticians
+    People: human_resources
+    Security & Safety: protective_service
+    Legal: legal
+    Facilities & Trades: installation_maintenance_repair
+  # percent women, White, Black, Asian, Hispanic (CPS table 11)
+  occupation_groups:
+    architecture_engineering: {women: 19.3, white: 75.9, black: 6.2, asian: 15.1, hispanic: 11.7}
+    computer_mathematical: {women: 27.5, white: 62.2, black: 9.5, asian: 25.2, hispanic: 8.7}
+    business_financial: {women: 53.2, white: 76.3, black: 11.1, asian: 9.4, hispanic: 12.4}
+    logisticians: {women: 36.7, white: 71.7, black: 19.3, asian: 4.7, hispanic: 21.3}
+    human_resources: {women: 78.3, white: 78.3, black: 13.4, asian: 5.6, hispanic: 16.2}
+    protective_service: {women: 23.3, white: 70.2, black: 20.7, asian: 3.4, hispanic: 19.0}
+    legal: {women: 56.0, white: 83.8, black: 8.2, asian: 5.9, hispanic: 12.8}
+    installation_maintenance_repair: {women: 4.7, white: 82.4, black: 10.0, asian: 3.4, hispanic: 22.2}
+  # Employed people by age band, thousands (CPS table 11b): 20-24, 25-34, 35-44, 45-54, 55-64, 65+
+  age_bands: [[20, 24], [25, 34], [35, 44], [45, 54], [55, 64], [65, 70]]
+  age_counts:
+    architecture_engineering: [219, 1050, 870, 686, 583, 243]
+    computer_mathematical: [385, 1971, 1875, 1343, 905, 214]
+    business_financial: [503, 2487, 2597, 2135, 1724, 685]
+    logisticians: [13, 56, 63, 41, 27, 7]
+    human_resources: [32, 244, 273, 182, 131, 34]
+    protective_service: [291, 852, 796, 652, 410, 186]
+    legal: [66, 413, 434, 405, 325, 234]
+    installation_maintenance_repair: [474, 1181, 1145, 991, 881, 283]
+
+work_arrangement:                    # judgment: synthetic (the source telework flag is broken)
+  by_job_function_group:
+    office: {remote: 0.10, hybrid: 0.55, onsite: 0.35}
+    technical: {remote: 0.05, hybrid: 0.45, onsite: 0.50}
+    field: {remote: 0.0, hybrid: 0.05, onsite: 0.95}
+  field_functions: [Facilities & Trades, Security & Safety]
+  technical_functions: [Engineering, Science & Research, Technology, Data & Analytics]
+
+planted_effects:
+  PE1: {description: "One job function's quit chance is 1.6x baseline in 2021-2023", multiplier: 1.6, years: [2021, 2023], job_function: Technology}
+  PE2: {description: "Employees paid below band midpoint quit 1.4x more", multiplier: 1.4}
+  PE3: {description: "Referral candidates: higher offer acceptance and 0.7x first-year attrition", offer_accept_bonus: 0.08, first_year_attrition_multiplier: 0.7}
+  PE4: {description: "One business unit has 30% longer hiring manager review", multiplier: 1.3, business_unit: RSCH}
+  PE5: {description: "Reduction in force: one business unit lays off ~8% of staff in one month of 2023", share: 0.08, month: 2023-06, business_unit: STRAT}
+  PE6: {description: "A small set of managers with 2x team attrition", multiplier: 2.0, manager_count: 12}
+
+injected_issues:                     # test fixtures (spec section 7), not claims about the real world
+  duplicate_candidate_profiles: 0.02
+  backdated_status_changes: 0.05
+  out_of_order_or_skipped_stages: 0.03
+  missing_candidate_source: 0.08
+  ats_stage_rename_date: 2021-07-01
+  requisitions_closed_and_reopened: 0.04
+  late_or_future_dated_terminations: 0.03
+  moved_to_later_requisition: 0.02   # of applications on multi-opening postings
+  # Rehires given a new worker ID: rehires.new_id_share.
+  inconsistent_text_casing: widespread
