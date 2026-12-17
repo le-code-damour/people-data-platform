@@ -23,6 +23,7 @@ from generator.people import (
     draw_starting_tenure_years,
     minimum_ages_for_levels,
     work_emails,
+    worker_id,
     worker_ids,
 )
 
@@ -285,4 +286,61 @@ def build_starting_workforce(
 
     workers = workers.join(assign_managers(rng, workers, config.managers))
     workers = workers.drop(columns=["posted_as_manager"])
-    return StartingWorkforce(workers=workers, next_worker_number=count + 1)
+    workers = add_company_head(rng, workers, config, bands, worker_number=count + 1)
+    return StartingWorkforce(workers=workers, next_worker_number=count + 2)
+
+
+def add_company_head(
+    rng: np.random.Generator,
+    workers: pd.DataFrame,
+    config: GeneratorConfig,
+    bands: PayBands,
+    worker_number: int,
+) -> pd.DataFrame:
+    """Add the CEO, to whom every business unit head reports.
+
+    There is no corporate business unit, so the CEO sits in the largest unit
+    and takes that unit head's job, location and clearance, at L10 and the top
+    of the L10 band. ``is_company_head`` marks the CEO.
+    """
+    heads = workers["manager_worker_id"].isna()
+    largest_unit = str(workers["business_unit_code"].value_counts().idxmax())
+    template = workers[heads & workers["business_unit_code"].eq(largest_unit)].iloc[[0]].copy()
+    template.index = pd.Index([workers.index.max() + 1])
+
+    ceo = template
+    ceo["worker_id"] = worker_id(worker_number)
+    ceo["source_control_number"] = pd.NA
+    ceo["level_number"] = 10
+    ceo["level_code"] = "L10"
+    ceo["is_people_manager"] = True
+    ceo["manager_worker_id"] = pd.NA
+    ceo["work_arrangement"] = "onsite"
+    demographics = draw_gender_and_ethnicity(rng, ceo["job_function"], config.demographics)
+    ceo["gender"] = demographics["gender"]
+    ceo["ethnicity"] = demographics["ethnicity"]
+    names = draw_names(rng, ceo["gender"], config.demographics.name_from_other_gender_list)
+    ceo["first_name"] = names["first_name"]
+    ceo["last_name"] = names["last_name"]
+
+    start_timestamp = pd.Timestamp(config.window.start)
+    age = draw_ages(
+        rng,
+        ceo["job_function"],
+        config.demographics,
+        minimum_ages=minimum_ages_for_levels(ceo["level_code"], config.demographics),
+    ) + rng.uniform(0.0, 0.999, 1)
+    ceo["birth_date"] = (start_timestamp - pd.to_timedelta(age * DAYS_PER_YEAR, unit="D")).dt.normalize()
+    tenure = draw_starting_tenure_years(rng, age, config.company, config.demographics)
+    ceo["hire_date"] = (start_timestamp - pd.to_timedelta(tenure * DAYS_PER_YEAR, unit="D")).dt.ceil("D")
+    band = bands.ranges(
+        pd.Series(config.window.start.year, index=ceo.index), ceo["level_number"], ceo["job_function"]
+    )
+    ceo["annual_salary"] = np.round(band["band_maximum"].to_numpy(), -2)
+
+    combined = pd.concat([workers.assign(is_company_head=False), ceo.assign(is_company_head=True)])
+    combined.loc[heads[heads].index, "manager_worker_id"] = ceo["worker_id"].iloc[0]
+    combined["work_email"] = work_emails(
+        combined["first_name"].tolist(), combined["last_name"].tolist()
+    )
+    return combined

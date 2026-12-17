@@ -106,7 +106,7 @@ def test_starting_workforce(config: GeneratorConfig, requisitions: pd.DataFrame,
     )
     workers = result.workers
     start = pd.Timestamp(config.window.start)
-    assert 520 <= len(workers) <= 680 and result.next_worker_number == len(workers) + 1
+    assert 521 <= len(workers) <= 681 and result.next_worker_number == len(workers) + 1
     assert workers["worker_id"].is_unique and workers["work_email"].is_unique
     assert (workers["hire_date"] <= start).all()
     age_at_hire = (workers["hire_date"] - workers["birth_date"]).dt.days / 365.25
@@ -119,4 +119,8 @@ def test_starting_workforce(config: GeneratorConfig, requisitions: pd.DataFrame,
     )
     assert (workers["annual_salary"] >= band["band_minimum"] - 100).all()
     assert (workers["annual_salary"] <= band["band_maximum"] + 100).all()
-    assert workers["manager_worker_id"].isna().sum() == workers["business_unit_code"].nunique()
+    ceo = workers[workers["is_company_head"]]
+    assert len(ceo) == 1 and ceo["level_code"].iloc[0] == "L10"
+    assert workers["manager_worker_id"].isna().sum() == 1
+    unit_heads = workers[workers["manager_worker_id"].eq(ceo["worker_id"].iloc[0])]
+    assert len(unit_heads) == workers["business_unit_code"].nunique()
