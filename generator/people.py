@@ -299,15 +299,16 @@ def draw_starting_tenure_years(
 ) -> pd.Series:
     """Years with the company on the start date for the starting workforce.
 
-    Exponential draws around the BLS median tenure for each person's age band,
-    capped so nobody started before ``earliest_start_age``.
+    ``ages`` are exact (fractional) ages on the start date. Exponential draws
+    around the BLS median tenure for each person's age band, capped so nobody
+    started before ``earliest_start_age``.
     """
     medians = np.array(company.starting_tenure.median_years_by_age_band, dtype=np.float64)
     band_highs = np.array([band[1] for band in demographics.age_bands], dtype=np.int64)
-    age_values = ages.to_numpy(dtype=np.int64)
-    band_indexes = np.minimum(np.searchsorted(band_highs, age_values), len(band_highs) - 1)
+    age_values = ages.to_numpy(dtype=np.float64)
+    whole_years = np.floor(age_values).astype(np.int64)
+    band_indexes = np.minimum(np.searchsorted(band_highs, whole_years), len(band_highs) - 1)
     scales = medians[band_indexes] / np.log(2.0)
     tenure = rng.exponential(scales)
-    longest_possible = np.maximum(age_values - company.starting_tenure.earliest_start_age, 0)
-    capped = np.minimum(tenure, longest_possible + rng.random(len(age_values)))
-    return pd.Series(np.round(capped, 3), index=ages.index)
+    longest_possible = np.maximum(age_values - company.starting_tenure.earliest_start_age, 0.0)
+    return pd.Series(np.minimum(tenure, longest_possible), index=ages.index)

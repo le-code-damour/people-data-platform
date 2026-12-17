@@ -139,5 +139,5 @@ def test_starting_tenure_follows_bls_medians_and_start_age(config: GeneratorConf
     # BLS January 2016 medians: 25-34 = 2.8 years, 45-54 = 7.9 years.
     assert tenure[ages == 30].median() == pytest.approx(2.8, rel=0.06)
     assert tenure[ages == 50].median() == pytest.approx(7.9, rel=0.06)
-    assert (tenure[ages == 22] <= 3).all()
+    assert (tenure[ages == 22] <= 2).all()
     assert (tenure >= 0).all()
