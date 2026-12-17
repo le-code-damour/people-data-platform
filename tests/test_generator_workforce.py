@@ -106,7 +106,7 @@ def test_starting_workforce(config: GeneratorConfig, requisitions: pd.DataFrame,
     )
     workers = result.workers
     start = pd.Timestamp(config.window.start)
-    assert len(workers) == 600 and result.next_worker_number == 601
+    assert 520 <= len(workers) <= 680 and result.next_worker_number == len(workers) + 1
     assert workers["worker_id"].is_unique and workers["work_email"].is_unique
     assert (workers["hire_date"] <= start).all()
     age_at_hire = (workers["hire_date"] - workers["birth_date"]).dt.days / 365.25

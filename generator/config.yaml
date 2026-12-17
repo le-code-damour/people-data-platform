@@ -16,7 +16,7 @@ window:
   in_process_after: 2026-09-01     # judgment ("last few months of 2026")
 
 company:
-  starting_headcount: 20000          # judgment (decided Dec 5, 2026)
+  starting_headcount: 20000          # judgment (decided Dec 5, 2026); the generator draws approximately this many
   starting_mix: data                 # business unit x job family x level from 2017-2019 postings
   starting_tenure:
     source: BLS Employee Tenure, table 1, median years with current employer by age, January 2016

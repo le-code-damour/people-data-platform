@@ -84,11 +84,14 @@ def assign_managers(
     """Pick people managers and build one reporting tree per business unit.
 
     About one in ``target_span + 1`` employees manages; managers are chosen by
-    level (and by whether their role was posted as supervisory). Managers report
-    to higher-ranked managers breadth-first, so the tree stays balanced; everyone
-    else reports to the least-loaded manager above their level, in their job
-    function when possible. Returns ``is_people_manager`` and
-    ``manager_worker_id`` for each worker (the unit head has no manager).
+    level (and by whether their role was posted as supervisory). Each manager
+    gets a preferred team size drawn from ``span_min``-``span_max``. Managers are
+    placed one layer at a time: each layer reports to the layer above, filling
+    each parent to its team size (same job function first), so the tree is as
+    shallow as the spans allow. Everyone else reports to front-line managers
+    (those without manager reports) above their level, then to more senior
+    managers with room, staying within ``span_max`` where possible.
+    Returns ``is_people_manager`` and ``manager_worker_id`` (the unit head has none).
     """
     result = pd.DataFrame(
         {"is_people_manager": False, "manager_worker_id": pd.Series(pd.NA, dtype="string")},
@@ -102,8 +105,7 @@ def assign_managers(
             + rng.random(len(unit))
         )
         order = np.argsort(-score, kind="stable")
-        manager_positions = order[:manager_count]
-        manager_index = unit.index[manager_positions]
+        manager_index = unit.index[order[:manager_count]]
         result.loc[manager_index, "is_people_manager"] = True
 
         manager_frame = unit.loc[manager_index]
@@ -111,44 +113,73 @@ def assign_managers(
         manager_levels = manager_frame["level_number"].to_numpy(dtype=np.int64)
         manager_functions = manager_frame["job_function"].to_numpy()
         report_counts = np.zeros(manager_count, dtype=np.int64)
+        manager_report_counts = np.zeros(manager_count, dtype=np.int64)
+        # Each manager's preferred team size, so spans vary across the approved range.
+        capacity = rng.integers(managers.span_min, managers.span_max + 1, size=manager_count)
 
-        # Managers: breadth-first under earlier (higher-scored) managers.
-        for position in range(1, manager_count):
-            earlier = np.arange(position)
-            open_slots = earlier[report_counts[earlier] < managers.target_span]
-            if len(open_slots) == 0:
-                open_slots = earlier[report_counts[earlier] < managers.span_max]
-            if len(open_slots) == 0:
-                open_slots = earlier
-            same_function = open_slots[manager_functions[open_slots] == manager_functions[position]]
-            parent = int((same_function if len(same_function) else open_slots)[0])
-            report_counts[parent] += 1
-            result.loc[manager_index[position], "manager_worker_id"] = manager_ids[parent]
+        # Managers, layer by layer under the layer above (highest scores on top).
+        layer = np.array([0])
+        position = 1
+        while position < manager_count:
+            next_size = min(manager_count - position, int(capacity[layer].sum()))
+            for child in range(position, position + next_size):
+                with_room = layer[report_counts[layer] < capacity[layer]]
+                same_function = with_room[manager_functions[with_room] == manager_functions[child]]
+                pool = same_function if len(same_function) else with_room
+                # Fill one parent before starting the next, so spans stay full.
+                parent = int(pool[np.argmax(report_counts[pool])])
+                report_counts[parent] += 1
+                manager_report_counts[parent] += 1
+                result.loc[manager_index[child], "manager_worker_id"] = manager_ids[parent]
+            layer = np.arange(position, position + next_size)
+            position += next_size
 
-        # Everyone else: the least-loaded manager with room, trying in order:
-        # above their level in their function, above their level, at or above
-        # their level, then anyone with room (and, failing that, anyone).
+        # Everyone else, least-loaded first within the first tier that has a match.
+        front_line = manager_report_counts == 0
         individual_index = unit.index[order[manager_count:]]
         individual_levels = unit.loc[individual_index, "level_number"].to_numpy(dtype=np.int64)
         individual_functions = unit.loc[individual_index, "job_function"].to_numpy()
         all_managers = np.arange(manager_count)
-        for row_index, level, function in zip(
-            individual_index, individual_levels, individual_functions, strict=True
+        individual_managers = np.empty(len(individual_index), dtype=np.int64)
+        for position, (level, function) in enumerate(
+            zip(individual_levels, individual_functions, strict=True)
         ):
+            senior = manager_levels > level
             same_function = manager_functions == function
-            has_room = report_counts < managers.span_max
+            under_target = report_counts < capacity
+            under_max = report_counts < managers.span_max
             preferences = (
-                (manager_levels > level) & same_function & has_room,
-                (manager_levels > level) & has_room,
-                (manager_levels >= level) & has_room,
-                has_room,
+                front_line & senior & same_function & under_target,
+                front_line & senior & under_target,
+                senior & same_function & under_target,
+                senior & under_target,
+                senior & under_max,
+                (manager_levels >= level) & under_max,
+                under_max,
             )
             pool = next(
                 (all_managers[mask] for mask in preferences if mask.any()), all_managers
             )
             chosen = int(pool[np.argmin(report_counts[pool])])
             report_counts[chosen] += 1
-            result.loc[row_index, "manager_worker_id"] = manager_ids[chosen]
+            individual_managers[position] = chosen
+
+        # Rebalance: managers below span_min take people below their level from
+        # the most-loaded managers that can spare them.
+        for manager in np.flatnonzero(report_counts < managers.span_min):
+            while report_counts[manager] < managers.span_min:
+                movable = np.flatnonzero(
+                    (individual_levels < manager_levels[manager])
+                    & (report_counts[individual_managers] > managers.span_min)
+                    & (individual_managers != manager)
+                )
+                if len(movable) == 0:
+                    break
+                moved = int(movable[np.argmax(report_counts[individual_managers[movable]])])
+                report_counts[individual_managers[moved]] -= 1
+                individual_managers[moved] = manager
+                report_counts[manager] += 1
+        result.loc[individual_index, "manager_worker_id"] = manager_ids[individual_managers]
     return result
 
 
@@ -196,7 +227,9 @@ def build_starting_workforce(
     bands: PayBands,
 ) -> StartingWorkforce:
     start: date = config.window.start
-    count = config.company.starting_headcount
+    # Approximately the configured headcount: a Poisson draw (about +/-140 at 20,000),
+    # so neither the total nor any unit lands on a round number by construction.
+    count = int(rng.poisson(config.company.starting_headcount))
     postings = _sample_postings(rng, requisitions, count)
 
     workers = pd.DataFrame(index=postings.index)
