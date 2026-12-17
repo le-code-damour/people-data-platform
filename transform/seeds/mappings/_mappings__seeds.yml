@@ -237,3 +237,37 @@ seeds:
       - name: level_number
         data_tests:
           - not_null
+
+  - name: map_grade_corrections
+    description: >
+      Postings whose posted grade contradicts their posted pay (for example, "GS-4"
+      paid a GS-14 salary), with the grade the pay shows. Evidence is an exact match
+      to other same-year postings with identical salaries or to the OPM General
+      Schedule locality pay table for the posting's year and duty station.
+      int_postings__mapped uses the corrected grades and flags the posting.
+    config:
+      column_types:
+        usajobs_control_number: int64
+    columns:
+      - name: usajobs_control_number
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_usajobs__postings')
+                field: usajobs_control_number
+      - name: corrected_grade_min
+        data_tests:
+          - not_null
+      - name: corrected_grade_max
+        data_tests:
+          - not_null
+      - name: confidence
+        description: high (both ends matched exactly), medium (mostly matched) or low.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['high', 'medium', 'low']
+      - name: evidence
+        description: What the corrected grades are based on.

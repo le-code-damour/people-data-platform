@@ -77,14 +77,35 @@ primary_location as (
 
 ),
 
+-- Grades as posted, replaced by the correction seed where the posted grade
+-- contradicts the posted pay (e.g., "GS-4" with a GS-14 salary).
+grades as (
+
+    select
+        company_postings.usajobs_control_number,
+        company_postings.pay_plan,
+        coalesce(
+            corrections.corrected_grade_min, safe_cast(company_postings.minimum_grade as int64)
+        ) as grade_min,
+        coalesce(
+            corrections.corrected_grade_max, safe_cast(company_postings.maximum_grade as int64)
+        ) as grade_max,
+        corrections.usajobs_control_number is not null as is_grade_corrected
+    from company_postings
+    left join {{ ref('map_grade_corrections') }} as corrections
+        on company_postings.usajobs_control_number = corrections.usajobs_control_number
+
+),
+
 -- Pay plan + grade -> GS-equivalent range -> company level. The posting's
 -- entry level comes from its lowest grade; its ceiling from its highest.
 pay_levels as (
 
     select
-        company_postings.usajobs_control_number,
-        safe_cast(company_postings.minimum_grade as int64) as grade_min,
-        safe_cast(company_postings.maximum_grade as int64) as grade_max,
+        grades.usajobs_control_number,
+        grades.grade_min,
+        grades.grade_max,
+        grades.is_grade_corrected,
         bottom.pay_system_family,
         bottom.confidence as pay_equivalence_confidence,
         bottom.gs_equivalent_min,
@@ -97,17 +118,44 @@ pay_levels as (
             when top.pay_system_family = 'Executive' then 'L10'
             else ceiling_level.level_code
         end as level_max_code
-    from company_postings
+    from grades
     left join {{ ref('map_pay_plan_grade_equivalence') }} as bottom
-        on company_postings.pay_plan = bottom.pay_plan
-        and safe_cast(company_postings.minimum_grade as int64) = bottom.grade
+        on grades.pay_plan = bottom.pay_plan
+        and grades.grade_min = bottom.grade
     left join {{ ref('map_pay_plan_grade_equivalence') }} as top
-        on company_postings.pay_plan = top.pay_plan
-        and safe_cast(company_postings.maximum_grade as int64) = top.grade
+        on grades.pay_plan = top.pay_plan
+        and grades.grade_max = top.grade
     left join {{ ref('map_level') }} as entry_level
         on bottom.gs_equivalent_min = entry_level.gs_equivalent_grade
     left join {{ ref('map_level') }} as ceiling_level
         on top.gs_equivalent_max = ceiling_level.gs_equivalent_grade
+
+),
+
+-- Annual pay: hourly rates annualized at 2,087 hours. Ranges whose annual
+-- minimum is implausibly low (placeholders such as $1-$2, or hourly rates
+-- entered as annual) are treated as missing.
+annual_pay as (
+
+    select
+        usajobs_control_number,
+        annual_minimum_salary_raw,
+        annual_maximum_salary_raw,
+        annual_minimum_salary_raw < {{ var('minimum_plausible_annual_salary') }}
+            as has_implausible_salary
+    from (
+        select
+            usajobs_control_number,
+            case salary_type
+                when 'Per Year' then minimum_salary
+                when 'Per Hour' then minimum_salary * 2087
+            end as annual_minimum_salary_raw,
+            case salary_type
+                when 'Per Year' then maximum_salary
+                when 'Per Hour' then maximum_salary * 2087
+            end as annual_maximum_salary_raw
+        from company_postings
+    )
 
 ),
 
@@ -141,19 +189,17 @@ final as (
         company_postings.pay_plan,
         pay_levels.grade_min,
         pay_levels.grade_max,
+        coalesce(pay_levels.is_grade_corrected, false) as is_grade_corrected,
         pay_levels.pay_system_family,
         pay_levels.gs_equivalent_min,
         pay_levels.gs_equivalent_max,
         pay_levels.pay_equivalence_confidence,
         company_postings.salary_type,
-        case company_postings.salary_type
-            when 'Per Year' then company_postings.minimum_salary
-            when 'Per Hour' then company_postings.minimum_salary * 2087
-        end as annual_minimum_salary,
-        case company_postings.salary_type
-            when 'Per Year' then company_postings.maximum_salary
-            when 'Per Hour' then company_postings.maximum_salary * 2087
-        end as annual_maximum_salary,
+        if(annual_pay.has_implausible_salary, null, annual_pay.annual_minimum_salary_raw)
+            as annual_minimum_salary,
+        if(annual_pay.has_implausible_salary, null, annual_pay.annual_maximum_salary_raw)
+            as annual_maximum_salary,
+        coalesce(annual_pay.has_implausible_salary, false) as has_implausible_salary,
 
         -- audience
         coalesce(audience.posting_audience, 'Restricted') as posting_audience,
@@ -209,6 +255,7 @@ final as (
     left join audience using (usajobs_control_number)
     left join primary_location using (usajobs_control_number)
     left join pay_levels using (usajobs_control_number)
+    left join annual_pay using (usajobs_control_number)
     left join {{ ref('map_clearance_level') }} as clearance
         on company_postings.security_clearance = clearance.security_clearance
     left join {{ ref('map_openings_text') }} as openings_text

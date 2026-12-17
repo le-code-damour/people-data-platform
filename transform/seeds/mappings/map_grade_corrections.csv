@@ -1,0 +1,27 @@
+usajobs_control_number,posted_grade_min,posted_grade_max,corrected_grade_min,corrected_grade_max,confidence,evidence
+470248000,4,4,12,13,high,Same-year postings with identical salaries: GS-12 minimum (4) and GS-13 maximum (3)
+470818200,3,3,12,13,high,Same-year postings with identical salaries: GS-12 minimum (4) and GS-13 maximum (3)
+470965300,4,4,12,13,high,Same-year postings with identical salaries: GS-12 minimum (4) and GS-13 maximum (3)
+472507600,4,4,12,13,high,Same-year postings with identical salaries: GS-12 minimum (4) and GS-13 maximum (3)
+482004600,5,6,13,15,high,OPM 2017 San Diego table: GS-13 step 1 and the GS-15 pay cap
+506892400,4,4,9,12,medium,Same-year postings with identical salaries: GS-9 minimum (1) and GS-12 maximum (18)
+510034100,4,4,14,15,medium,Same-year postings with identical salaries: GS-14 minimum (4) and GS-15 maximum (1)
+516028300,2,2,5,12,high,OPM 2018 San Diego table: GS-5 step 1 and GS-12 step 10
+535007600,5,5,14,15,low,Maximum is the OPM 2019 Chicago GS-15 pay cap; minimum matches no Chicago table (nearest GS-14 step 1)
+553684700,2,4,4,13,high,OPM 2020 Rest of U.S. table (posted Dec 2019 at 2020 rates): GS-4 step 1 and GS-13 step 10
+559187500,4,4,14,15,high,Same-year postings with identical salaries: GS-14 minimum (7) and GS-15 maximum (5)
+568149000,4,4,12,14,high,OPM 2020 Rest of U.S. table: GS-12 step 1 and GS-14 step 10
+571834800,4,4,11,13,high,Same-year postings with identical salaries: GS-11 minimum (2) and GS-13 maximum (7)
+572207100,4,4,11,13,high,Same-year postings with identical salaries: GS-11 minimum (2) and GS-13 maximum (7)
+577394100,3,3,12,13,high,Same-year postings with identical salaries: GS-12 minimum (3) and GS-13 maximum (7)
+593789800,5,5,12,14,high,Same-year postings with identical salaries: GS-12 minimum (33) and GS-14 maximum (10)
+609518700,4,4,12,13,high,Same-year postings with identical salaries: GS-12 minimum (30) and GS-13 maximum (5)
+629199400,4,4,14,15,high,Same-year postings with identical salaries: GS-14 minimum (9) and GS-15 maximum (3)
+639143100,3,3,12,13,medium,Same-year postings with identical salaries: mostly GS-12 minimum (2 of 4) and GS-13 maximum (3 of 4)
+648955400,4,4,14,15,high,OPM 2022 Palm Bay-Melbourne table: GS-14 step 1 and GS-15 step 10
+651913800,4,4,14,15,medium,Same-year postings with identical salaries: GS-14 minimum (6) and mostly GS-15 maximum (3 of 4)
+676847100,3,3,12,13,high,Same-year postings with identical salaries: GS-12 minimum (57) and GS-13 maximum (54)
+687550400,3,4,8,13,medium,Same-year postings with identical salaries: GS-8 minimum (2) and mostly GS-13 maximum (3 of 4)
+876863600,4,4,14,15,high,OPM 2026 Washington-Baltimore table: GS-14 step 1 and the GS-15 pay cap
+885942000,3,3,12,13,high,Same-year postings with identical salaries: GS-12 minimum (33) and GS-13 maximum (7)
+894390700,4,4,14,15,high,OPM 2026 Washington-Baltimore table: GS-14 step 1 and the GS-15 pay cap

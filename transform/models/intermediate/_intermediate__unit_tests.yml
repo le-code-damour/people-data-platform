@@ -27,6 +27,7 @@ unit_tests:
       - {input: ref('stg_usajobs__posting_locations'), rows: []}
       - {input: ref('map_state_region'), rows: []}
       - {input: ref('map_pay_plan_grade_equivalence'), rows: []}
+      - {input: ref('map_grade_corrections'), rows: []}
       - {input: ref('map_level'), rows: []}
       - {input: ref('map_clearance_level'), rows: []}
       - {input: ref('map_requisition_status'), rows: []}

@@ -26,8 +26,20 @@ models:
         data_tests: [not_null]
       - name: pay_equivalence_confidence
         description: Confidence of the pay plan + grade -> GS mapping behind the entry level.
+      - name: is_grade_corrected
+        description: >
+          True when grade_min/grade_max come from map_grade_corrections because the
+          posted grade contradicted the posted pay.
+        data_tests: [not_null]
       - name: annual_minimum_salary
-        description: Posted minimum annualized (hourly x 2,087); null for unpaid postings.
+        description: >
+          Posted minimum annualized (hourly x 2,087); null for unpaid postings and for
+          implausible pay (see has_implausible_salary).
+      - name: has_implausible_salary
+        description: >
+          True when the annual minimum is below var('minimum_plausible_annual_salary')
+          (placeholders such as $1, or hourly rates entered as annual); pay is set to null.
+        data_tests: [not_null]
       - name: posting_audience
         description: Open ("The public" listed) or Restricted (everything else). Restricted does not mean internal.
         data_tests:

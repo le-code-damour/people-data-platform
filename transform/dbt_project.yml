@@ -10,6 +10,11 @@ macro-paths: ["macros"]
 
 clean-targets: ["target", "dbt_packages"]
 
+vars:
+  # Lowest plausible annual pay (2017 GS-1 step 1 with locality was about $21,000).
+  # Lower annual minimums are placeholders or hourly rates entered as annual.
+  minimum_plausible_annual_salary: 20000
+
 models:
   people_data_platform:
     +persist_docs:

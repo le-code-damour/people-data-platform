@@ -96,6 +96,11 @@ models:
         data_type: string
       - name: requisition_status
         data_type: string
+      - name: is_grade_corrected
+        description: >
+          True when the grades come from map_grade_corrections (the posted grade
+          contradicted the posted pay).
+        data_tests: [not_null]
       - name: openings_source
         description: >
           Where the fact's openings_to_fill came from: posted, estimated (Few/Many)

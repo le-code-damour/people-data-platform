@@ -28,6 +28,7 @@ select
     pay_plan,
     grade_min,
     grade_max,
+    is_grade_corrected,
     pay_system_family,
     gs_equivalent_min,
     gs_equivalent_max,
