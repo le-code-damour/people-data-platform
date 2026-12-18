@@ -1,6 +1,6 @@
 # Local Claude Code context and settings (not committed)
 CLAUDE.local.md
-# Personal notes (e.g., dbt_learnings.local.md)
+# Personal notes
 *.local.md
 .claude/settings.local.json
 
