@@ -36,6 +36,8 @@ JOB_FUNCTIONS: tuple[str, ...] = (
 LEVEL_CODES: tuple[str, ...] = tuple(f"L{number}" for number in range(1, 11))
 POSTING_AUDIENCES: tuple[str, ...] = ("Open", "Restricted")
 CLEARANCE_PROCESSES: tuple[str, ...] = ("Secret", "Top Secret")
+# Ways a move between requisitions can be recorded badly (injected issue).
+BAD_MOVE_TYPES: tuple[str, ...] = ("left_behind", "restarted_history", "no_move_event")
 # Stages a candidate can leave before an offer (withdrawal shares are set per stage).
 WITHDRAWAL_EXIT_STAGES: tuple[str, ...] = (
     "application_review",
@@ -203,6 +205,12 @@ class Requisitions:
     unknown_outcome_fill_probability: float
     long_open_days: int
     opening_approval_lead_days: tuple[float, float]
+    evergreen_repost_window_days: int
+
+
+@dataclass(frozen=True)
+class Recruiters:
+    open_requisitions_per_recruiter: float
 
 
 @dataclass(frozen=True)
@@ -396,6 +404,9 @@ class PlantedEffects:
     pe5_business_unit: str
     pe6_multiplier: float
     pe6_manager_count: int
+    pe7_stage_multiplier: float
+    pe7_share_of_badly_recorded_moves: float
+    pe7_recruiters_by_unit: dict[str, int]
     descriptions: dict[str, str]
 
 
@@ -408,7 +419,9 @@ class InjectedIssues:
     ats_stage_rename_date: date
     requisitions_closed_and_reopened: float
     late_or_future_dated_terminations: float
-    moved_to_later_requisition: float
+    badly_recorded_moves_evergreen: float
+    badly_recorded_moves_within_posting: float
+    badly_recorded_move_split: dict[str, float]
 
 
 @dataclass(frozen=True)
@@ -417,6 +430,7 @@ class GeneratorConfig:
     window: Window
     company: Company
     requisitions: Requisitions
+    recruiters: Recruiters
     applicants: Applicants
     internal_candidates: InternalCandidates
     funnel_external: FunnelExternal
@@ -490,6 +504,19 @@ def _parse_requisitions(raw: Mapping[str, Any]) -> Requisitions:
         ),
         long_open_days=_integer(section, "long_open_days", path),
         opening_approval_lead_days=_range(section, "opening_approval_lead_days", path),
+        evergreen_repost_window_days=_integer(section, "evergreen_repost_window_days", path),
+    )
+
+
+def _parse_recruiters(raw: Mapping[str, Any]) -> Recruiters:
+    path = "recruiters."
+    section = _section(raw, "recruiters", "")
+    return Recruiters(
+        open_requisitions_per_recruiter=_positive(
+            _section(section, "open_requisitions_per_recruiter", path),
+            "value",
+            f"{path}open_requisitions_per_recruiter.",
+        )
     )
 
 
@@ -876,7 +903,14 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
     path = "planted_effects."
     section = _section(raw, "planted_effects", "")
     effects = {
-        name: _section(section, name, path) for name in ("PE1", "PE2", "PE3", "PE4", "PE5", "PE6")
+        name: _section(section, name, path)
+        for name in ("PE1", "PE2", "PE3", "PE4", "PE5", "PE6", "PE7")
+    }
+    pe7_recruiters = {
+        str(unit): int(count)
+        for unit, count in _numbers_by_key(
+            effects["PE7"], "recruiters_by_unit", f"{path}PE7."
+        ).items()
     }
     pe1_years = _range(effects["PE1"], "years", f"{path}PE1.")
     pe1_function = _text(effects["PE1"], "job_function", f"{path}PE1.")
@@ -902,6 +936,11 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
         pe5_business_unit=pe5_unit,
         pe6_multiplier=_positive(effects["PE6"], "multiplier", f"{path}PE6."),
         pe6_manager_count=_integer(effects["PE6"], "manager_count", f"{path}PE6."),
+        pe7_stage_multiplier=_positive(effects["PE7"], "stage_multiplier", f"{path}PE7."),
+        pe7_share_of_badly_recorded_moves=_probability(
+            effects["PE7"], "share_of_badly_recorded_moves", f"{path}PE7."
+        ),
+        pe7_recruiters_by_unit=pe7_recruiters,
         descriptions={
             name: _text(effect, "description", f"{path}{name}.") for name, effect in effects.items()
         },
@@ -911,6 +950,11 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
 def _parse_injected_issues(raw: Mapping[str, Any]) -> InjectedIssues:
     path = "injected_issues."
     section = _section(raw, "injected_issues", "")
+    moves = _section(section, "badly_recorded_moves", path)
+    moves_path = f"{path}badly_recorded_moves."
+    split = _numbers_by_key(moves, "type_split", moves_path, probabilities=True)
+    _require_keys(split, BAD_MOVE_TYPES, f"{moves_path}type_split")
+    _require_sum_to_one(split, f"{moves_path}type_split")
     return InjectedIssues(
         duplicate_candidate_profiles=_probability(section, "duplicate_candidate_profiles", path),
         backdated_status_changes=_probability(section, "backdated_status_changes", path),
@@ -925,7 +969,9 @@ def _parse_injected_issues(raw: Mapping[str, Any]) -> InjectedIssues:
         late_or_future_dated_terminations=_probability(
             section, "late_or_future_dated_terminations", path
         ),
-        moved_to_later_requisition=_probability(section, "moved_to_later_requisition", path),
+        badly_recorded_moves_evergreen=_probability(moves, "evergreen", moves_path),
+        badly_recorded_moves_within_posting=_probability(moves, "within_posting", moves_path),
+        badly_recorded_move_split=split,
     )
 
 
@@ -939,6 +985,7 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
         window=_parse_window(raw),
         company=_parse_company(raw, demographics),
         requisitions=_parse_requisitions(raw),
+        recruiters=_parse_recruiters(raw),
         applicants=_parse_applicants(raw),
         internal_candidates=_parse_internal(raw),
         funnel_external=_parse_funnel(raw),

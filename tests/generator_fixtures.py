@@ -95,3 +95,98 @@ def primary_locations(requisitions: pd.DataFrame) -> pd.DataFrame:
             "region": ["South Atlantic"] * len(control_numbers),
         }
     )
+
+
+def recruiting_postings() -> pd.DataFrame:
+    """``company_requisitions`` plus postings that exercise roles, statuses and moves.
+
+    - 9001-9003: one evergreen role (long-open, same unit/series/levels/title, reposted
+      within 6 months), several openings each; 9003 opens before 9002 closes.
+    - 9004: long-open, same keys but a different title (a different role).
+    - 9005: long-open, same title, reposted more than 6 months after 9003 (a new role).
+    - 9006: an ordinary posting with 6 openings (moves within one posting).
+    - 9007: still accepting applications when the data ends (Open).
+    - 9008: cancelled.
+    """
+    evergreen = {
+        "business_unit_code": "SHIP",
+        "job_series_code": "0801",
+        "level_code": "L5",
+        "level_number": 5,
+        "level_max_code": "L6",
+        "position_title": "General Engineer",
+        "posting_audience": "Open",
+    }
+    extra = [
+        requisition_row(
+            9001,
+            **evergreen,
+            openings_to_fill=6,
+            position_open_date="2019-01-02",
+            position_close_date="2019-09-30",
+            days_open=271,
+        ),
+        requisition_row(
+            9002,
+            **evergreen,
+            openings_to_fill=5,
+            position_open_date="2019-12-01",
+            position_close_date="2020-07-31",
+            days_open=243,
+        ),
+        requisition_row(
+            9003,
+            **evergreen,
+            openings_to_fill=4,
+            position_open_date="2020-07-01",
+            position_close_date="2021-01-31",
+            days_open=214,
+        ),
+        requisition_row(
+            9004,
+            **{**evergreen, "position_title": "Systems Engineer"},
+            openings_to_fill=3,
+            position_open_date="2019-02-01",
+            position_close_date="2019-10-01",
+            days_open=242,
+        ),
+        requisition_row(
+            9005,
+            **evergreen,
+            openings_to_fill=3,
+            position_open_date="2022-01-03",
+            position_close_date="2022-08-01",
+            days_open=210,
+        ),
+        requisition_row(
+            9006,
+            business_unit_code="INFO",
+            job_function="Technology",
+            job_series_code="2210",
+            position_title="IT Specialist",
+            openings_to_fill=6,
+            position_open_date="2021-04-01",
+            position_close_date="2021-04-20",
+            days_open=19,
+        ),
+        requisition_row(
+            9007,
+            business_unit_code="RSCH",
+            requisition_status="Open",
+            is_outcome_known=False,
+            is_filled=None,
+            position_open_date="2026-12-01",
+            position_close_date="2027-02-01",
+            days_open=62,
+        ),
+        requisition_row(
+            9008,
+            business_unit_code="STRAT",
+            requisition_status="Cancelled",
+            is_filled=False,
+            position_open_date="2020-05-01",
+            position_close_date="2020-05-20",
+            days_open=19,
+        ),
+    ]
+    return pd.concat([company_requisitions(), pd.DataFrame(extra)], ignore_index=True)

@@ -132,3 +132,16 @@ True when the candidate passed every stage on the configured pass rates and woul
 receive an offer if one was available. Nearly every offer goes to an offer-eligible
 candidate; the rare exceptions come from requisitions whose pool ran out.
 {% enddocs %}
+
+{% docs evergreen_role %}
+A role recruited for continuously: a chain of postings open 180 days or more with the
+same business unit, job series, level range and job title, each reposted within six
+months of the previous one closing. Candidates move between the role's requisitions,
+across its postings, keeping one stage history. Every other posting is a role of its own.
+{% enddocs %}
+
+{% docs application_move %}
+A candidate's application moving from one requisition to the next for the same role,
+because their requisition was filled or the role was reposted. The application and its
+stage history carry over. A candidate who applies to two roles has two applications.
+{% enddocs %}

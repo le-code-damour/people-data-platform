@@ -75,7 +75,7 @@ OUTCOMES: tuple[str, ...] = (
     OUTCOME_IN_PROCESS,
 )
 
-# Top-up rounds for short requisitions; a floor on the per-applicant hire chance keeps
+# Top-up rounds for short postings; a floor on the per-applicant hire chance keeps
 # a single round from drawing an unbounded number of applicants.
 MAX_TOP_UP_ROUNDS = 10
 MIN_HIRE_CHANCE = 0.002
@@ -83,6 +83,16 @@ MIN_HIRE_CHANCE = 0.002
 POOL_CALIBRATION_ROUNDS = 3
 # Day number meaning "no cutoff".
 NO_CUTOFF = np.iinfo(np.int64).max
+
+# Segments the recruiter owns (PE7 lengthens these).
+RECRUITER_OWNED_SEGMENTS: tuple[str, ...] = (
+    "application_to_recruiter_screen",
+    "recruiter_screen_to_hiring_manager_review",
+    "interviews_to_offer",
+)
+# Why an application moved: its requisition filled, or the role was reposted.
+MOVE_FILLED = "Requisition filled"
+MOVE_REPOSTED = "Role reposted"
 
 # Durations: application -> screen, screen -> HM review, HM review -> interviews done,
 # interviews done -> offer, offer -> accepted (config.stage_days.external_split keys).
@@ -110,33 +120,33 @@ def assign_fill_types(
     return pd.Series(fill_type, index=openings.index, name="fill_type")
 
 
-def mean_applicants_per_opening(requisitions: pd.DataFrame, config: GeneratorConfig) -> pd.Series:
+def mean_applicants_per_opening(postings: pd.DataFrame, config: GeneratorConfig) -> pd.Series:
     """Expected external applicants per opening for each requisition."""
     applicants = config.applicants
-    relative = requisitions["job_function"].map(applicants.relative_volume_by_job_function())
+    relative = postings["job_function"].map(applicants.relative_volume_by_job_function())
     audience = np.where(
-        requisitions["posting_audience"].eq("Open"), applicants.open_to_restricted_ratio, 1.0
+        postings["posting_audience"].eq("Open"), applicants.open_to_restricted_ratio, 1.0
     )
     weight = relative.to_numpy(dtype=np.float64) * audience
-    openings = requisitions["openings_to_fill"].to_numpy(dtype=np.float64)
+    openings = postings["openings_to_fill"].to_numpy(dtype=np.float64)
     scale = applicants.mean_per_opening_company * openings.sum() / (weight * openings).sum()
-    return pd.Series(scale * weight, index=requisitions.index)
+    return pd.Series(scale * weight, index=postings.index)
 
 
 def draw_applicant_counts(
     rng: np.random.Generator,
-    requisitions: pd.DataFrame,
+    postings: pd.DataFrame,
     config: GeneratorConfig,
     scale: float = 1.0,
 ) -> pd.Series:
     """External applicants per requisition: lognormal around the mean, capped per opening."""
     sigma = config.applicants.lognormal_sigma
-    openings = requisitions["openings_to_fill"].to_numpy(dtype=np.float64)
-    expected = mean_applicants_per_opening(requisitions, config).to_numpy() * openings * scale
+    openings = postings["openings_to_fill"].to_numpy(dtype=np.float64)
+    expected = mean_applicants_per_opening(postings, config).to_numpy() * openings * scale
     spread = np.exp(rng.normal(0.0, sigma, len(expected)) - sigma**2 / 2.0)
     cap = config.applicants.max_per_opening * openings
     counts = rng.poisson(np.minimum(expected * spread, cap))
-    return pd.Series(np.maximum(counts, 1).astype(np.int64), index=requisitions.index)
+    return pd.Series(np.maximum(counts, 1).astype(np.int64), index=postings.index)
 
 
 def _lognormal(rng: np.random.Generator, means: FloatArray, sigma: float) -> FloatArray:
@@ -147,71 +157,96 @@ def _lognormal(rng: np.random.Generator, means: FloatArray, sigma: float) -> Flo
 @dataclass(frozen=True)
 class FunnelResult:
     applications: pd.DataFrame
-    """One row per external application: source, stages reached, dates and outcome."""
+    """One row per external application: posting, current requisition, stages, dates, outcome."""
+    moves: pd.DataFrame
+    """One row per move of an application between requisitions of the same role."""
+    requisition_fills: pd.DataFrame
+    """One row per requisition filled by an external hire within the data window."""
     screen_pass_by_job_function: dict[str, float]
     """Average application -> recruiter screen pass rate, after multipliers."""
     external_hires: int
     """Accepted offers, including those decided after the data ends."""
     unfilled_external_openings: int
-    """External openings left unfilled because the pool ran out (should be ~0)."""
+    """External requisitions left unfilled because the pool ran out (should be ~0)."""
     pool_scale: float
     """Scale applied to the first pool so the total, with top-ups, hits the target."""
 
 
 @dataclass(frozen=True)
 class _Pool:
-    requisition_of: IntArray
+    posting_of: IntArray
     attributes: dict[str, npt.NDArray[np.generic]]
     stages: dict[str, npt.NDArray[np.generic]]
     is_top_up: BoolArray
 
 
+def application_id(number: int) -> str:
+    """Application key, e.g. A00001234."""
+    return f"A{number:08d}"
+
+
 def run_external_funnel(
     rng: np.random.Generator,
+    postings: pd.DataFrame,
     requisitions: pd.DataFrame,
-    openings: pd.DataFrame,
     config: GeneratorConfig,
 ) -> FunnelResult:
     """Generate external applications and walk them through the stages.
 
-    ``openings`` must carry ``fill_type`` (see ``assign_fill_types``).
+    ``requisitions`` must carry ``fill_type`` (see ``assign_fill_types``),
+    ``evergreen_role_id`` (null for ordinary postings) and ``is_pe7_recruiter``.
     """
-    requisitions = requisitions.reset_index(drop=True)
-    control_numbers = requisitions["usajobs_control_number"]
-    by_requisition = openings.groupby("usajobs_control_number")
-    external_needed = _count_per_requisition(
-        openings["fill_type"].eq("external"), openings, control_numbers
+    postings = postings.reset_index(drop=True)
+    control_numbers = postings["usajobs_control_number"]
+    by_posting = requisitions.groupby("usajobs_control_number")
+    external_needed = _count_per_posting(
+        requisitions["fill_type"].eq("external"), requisitions, control_numbers
     )
-    internal_fills = _count_per_requisition(
-        openings["fill_type"].eq("internal"), openings, control_numbers
+    internal_fills = _count_per_posting(
+        requisitions["fill_type"].eq("internal"), requisitions, control_numbers
     )
-    in_process_requisition = (
-        by_requisition["is_in_process_at_end"].any().reindex(control_numbers, fill_value=False)
+    in_process_posting = (
+        by_posting["is_in_process_at_end"].any().reindex(control_numbers, fill_value=False)
     ).to_numpy(dtype=bool)
-    staged_requisition = (
-        by_requisition["is_staged_approval"].any().reindex(control_numbers, fill_value=False)
+    staged_posting = (
+        by_posting["is_staged_approval"].any().reindex(control_numbers, fill_value=False)
+    ).to_numpy(dtype=bool)
+    pe7_posting = (
+        by_posting["is_pe7_recruiter"].any().reindex(control_numbers, fill_value=False)
     ).to_numpy(dtype=bool)
 
-    # --- scale the first pool so the total, with top-ups, averages the target ---
-    target = config.applicants.mean_per_opening_company * float(
-        requisitions["openings_to_fill"].sum()
+    # Roles: an evergreen role groups its postings; every other posting is its own role.
+    role_key = (
+        by_posting["evergreen_role_id"]
+        .first()
+        .reindex(control_numbers)
+        .fillna(control_numbers.astype(str).set_axis(control_numbers))
     )
+    role_of_posting, role_names = pd.factorize(role_key.to_numpy())
+    role_of_posting = role_of_posting.astype(np.int64)
+    roles = len(role_names)
+    is_evergreen_role = pd.Series(role_names).astype(str).str.startswith("EG-").to_numpy()
+    needed_by_role: IntArray = np.bincount(
+        role_of_posting, weights=external_needed, minlength=roles
+    ).astype(np.int64)
+    internal_by_role = np.bincount(role_of_posting, weights=internal_fills, minlength=roles)
+    in_process_role = np.bincount(role_of_posting, weights=in_process_posting, minlength=roles) > 0
+
+    # --- scale the first pool so the total, with top-ups, averages the target ---
+    target = config.applicants.mean_per_opening_company * float(postings["openings_to_fill"].sum())
     calibration_seed = int(rng.integers(2**62))
     pool_scale = 1.0
     for _ in range(POOL_CALIBRATION_ROUNDS):
         trial = _build_pool(
-            np.random.default_rng(calibration_seed),
-            requisitions,
-            external_needed,
-            config,
-            pool_scale,
+            np.random.default_rng(calibration_seed), postings, external_needed, config, pool_scale
         )
-        pool_scale *= target / len(trial.requisition_of)
-    pool = _build_pool(rng, requisitions, external_needed, config, pool_scale)
+        pool_scale *= target / len(trial.posting_of)
+    pool = _build_pool(rng, postings, external_needed, config, pool_scale)
 
-    requisition_of = pool.requisition_of
-    total = len(requisition_of)
-    job_function = requisitions["job_function"].to_numpy()[requisition_of]
+    posting_of = pool.posting_of
+    role_of = role_of_posting[posting_of]
+    total = len(posting_of)
+    job_function = postings["job_function"].to_numpy()[posting_of]
     first_pass = pool.stages["first_pass"].astype(np.float64)
     reached_screen = pool.stages["reached_screen"].astype(np.bool_)
     reached_review = pool.stages["reached_review"].astype(np.bool_)
@@ -223,27 +258,45 @@ def run_external_funnel(
         for function in np.unique(job_function)
     }
     days = _draw_stage_days(
-        rng, requisition_of, pool.is_top_up, staged_requisition, requisitions, config
+        rng, posting_of, pool.is_top_up, staged_posting, pe7_posting, postings, config
     )
 
-    # --- offers: in order of reaching the offer point; non-eligible only as a last resort ---
+    # --- offers per role: in order of reaching the offer point; non-eligible as a last resort ---
     priority = np.select(
         [offer_eligible, reached_interview, reached_review, reached_screen], [0, 1, 2, 3], 4
     )
-    order = np.lexsort((rng.random(total), days["offer"], priority, requisition_of))
-    sorted_requisition = requisition_of[order]
+    order = np.lexsort((rng.random(total), days["offer"], priority, role_of))
+    sorted_role = role_of[order]
     sorted_accepts = accepts[order]
-    group_start = np.r_[0, np.flatnonzero(np.diff(sorted_requisition)) + 1]
+    group_start = np.r_[0, np.flatnonzero(np.diff(sorted_role)) + 1]
     group_index = np.repeat(np.arange(len(group_start)), np.diff(np.r_[group_start, total]))
     cumulative = np.cumsum(sorted_accepts)
     offset = np.r_[0, cumulative][group_start][group_index]
-    accepted_before = cumulative - sorted_accepts - offset  # acceptances earlier in the group
+    accepted_before = cumulative - sorted_accepts - offset  # acceptances earlier in the role
     offered = np.zeros(total, dtype=bool)
-    offered[order] = accepted_before < external_needed[sorted_requisition]
+    offered[order] = accepted_before < needed_by_role[sorted_role]
     hired = offered & accepts
+    hires_by_role = np.bincount(role_of[hired], minlength=roles)
+    unfilled = int(np.maximum(needed_by_role - hires_by_role, 0).sum())
 
-    hires_per_requisition = np.bincount(requisition_of[hired], minlength=len(requisitions))
-    unfilled = int(np.maximum(external_needed - hires_per_requisition, 0).sum())
+    # --- each hire fills the role's next requisition; no offer before it is approved ---
+    sequence = _role_sequences(requisitions, control_numbers, role_of_posting, needed_by_role)
+    hire_index = np.flatnonzero(hired)
+    hire_index = hire_index[np.lexsort((days["decision"][hire_index], role_of[hire_index]))]
+    hire_rank = _rank_within(role_of[hire_index])
+    hire_slot = sequence.start[role_of[hire_index]] + hire_rank
+    wait = np.maximum(sequence.approved_day[hire_slot] - days["offer"][hire_index], 0)
+    days["offer"][hire_index] += wait
+    days["decision"][hire_index] += wait
+    # Fill days must rise along the role's sequence.
+    decision = pd.Series(days["decision"][hire_index])
+    fill_day = decision.groupby(role_of[hire_index]).cummax().to_numpy(dtype=np.int64)
+    catch_up = fill_day - days["decision"][hire_index]
+    days["offer"][hire_index] += catch_up
+    days["decision"][hire_index] += catch_up
+    sequence.fill_day[hire_slot] = fill_day
+    slot_of = np.full(total, -1, dtype=np.int64)
+    slot_of[hire_index] = hire_slot
 
     # --- where each candidate would leave on their own ---
     furthest = np.select(
@@ -264,21 +317,20 @@ def run_external_funnel(
         days["interviews_done"],
     )
 
-    # --- pipeline close-out: when the last opening fills, or when a no-hire posting closes ---
-    filled = (external_needed > 0) & (hires_per_requisition == external_needed)
-    fill_day = np.full(len(requisitions), NO_CUTOFF, dtype=np.int64)
-    last_decision = np.full(len(requisitions), np.iinfo(np.int64).min, dtype=np.int64)
-    np.maximum.at(last_decision, requisition_of[hired], days["decision"][hired])
-    fill_day[filled] = last_decision[filled]
-    closes_without_hire = (external_needed == 0) & (internal_fills == 0) & ~in_process_requisition
-    first_offer_point = np.full(len(requisitions), NO_CUTOFF, dtype=np.int64)
-    np.minimum.at(first_offer_point, requisition_of[offer_eligible], days["offer"][offer_eligible])
+    # --- pipeline close-out: when the role's last requisition fills, or a no-hire role closes ---
+    filled_role = (needed_by_role > 0) & (hires_by_role == needed_by_role)
+    last_fill = np.full(roles, np.iinfo(np.int64).min, dtype=np.int64)
+    np.maximum.at(last_fill, role_of[hired], days["decision"][hired])
+    role_fill_day = np.where(filled_role, last_fill, NO_CUTOFF)
+    closes_without_hire = (needed_by_role == 0) & (internal_by_role == 0) & ~in_process_role
+    first_offer_point = np.full(roles, NO_CUTOFF, dtype=np.int64)
+    np.minimum.at(first_offer_point, role_of[offer_eligible], days["offer"][offer_eligible])
     close_day = np.where(closes_without_hire, first_offer_point, NO_CUTOFF)
 
-    application_close_out = np.minimum(fill_day, close_day)[requisition_of]
-    on_closing_posting = closes_without_hire[requisition_of]
+    application_close_out = np.minimum(role_fill_day, close_day)[role_of]
+    on_closing_role = closes_without_hire[role_of]
     closed_out = ~offered & (
-        (exit_day > application_close_out) | (on_closing_posting & offer_eligible)
+        (exit_day > application_close_out) | (on_closing_role & offer_eligible)
     )
 
     # --- outcomes ---
@@ -294,7 +346,7 @@ def run_external_funnel(
     outcome_day = exit_day.copy()
 
     outcome[closed_out] = np.where(
-        on_closing_posting[closed_out], OUTCOME_POSITION_CLOSED, OUTCOME_POSITION_FILLED
+        on_closing_role[closed_out], OUTCOME_POSITION_CLOSED, OUTCOME_POSITION_FILLED
     )
     outcome_day[closed_out] = np.maximum(
         application_close_out[closed_out], days["applied"][closed_out] + 1
@@ -306,7 +358,7 @@ def run_external_funnel(
     # --- the data ends: anything decided later is still in process ---
     window_end = int(np.datetime64(config.window.end, "D").astype(np.int64))
     in_process = (outcome_day > window_end) | (
-        in_process_requisition[requisition_of] & offer_eligible
+        in_process_posting[posting_of] & offer_eligible & ~offered
     )
     outcome[in_process] = OUTCOME_IN_PROCESS
     furthest[in_process] = np.minimum(
@@ -314,28 +366,81 @@ def run_external_funnel(
         _stage_entered_by(days, np.full(total, window_end, dtype=np.int64), offered)[in_process],
     )
 
+    # --- attachment on applying, and moves along the role's requisitions ---
+    last_day = np.where(in_process, window_end + 1, outcome_day)
+    (
+        attached,
+        final,
+    ) = _attachments(sequence, role_of, days["applied"], last_day, slot_of)
+
     keep = days["applied"] <= window_end  # applications after the data ends are not observed
+    kept = np.flatnonzero(keep)
+    numbers = np.full(total, -1, dtype=np.int64)
+    numbers[kept] = np.arange(1, len(kept) + 1)
+    ids = np.array([application_id(int(n)) for n in numbers[kept]], dtype=object)
+    id_of = np.empty(total, dtype=object)
+    id_of[kept] = ids
+
+    evergreen_role_of = np.asarray(role_names, dtype=object)[role_of]
+    evergreen_role_of[~is_evergreen_role[role_of]] = None
     applications = pd.DataFrame(
         {
-            "usajobs_control_number": control_numbers.to_numpy()[requisition_of],
+            "application_id": ids,
+            "usajobs_control_number": control_numbers.to_numpy()[posting_of][kept],
+            "requisition_id": sequence.requisition_id[final][kept],
+            "evergreen_role_id": evergreen_role_of[kept],
             "candidate_type": "external",
-            "source": pool.attributes["source"],
-            "is_cleared": pool.attributes["is_cleared"].astype(np.bool_),
-            "furthest_stage": np.asarray(STAGE_NAMES, dtype=object)[furthest],
-            "outcome": outcome,
-            "application_date": _dates(days["applied"]),
-            "recruiter_screen_date": _dates(days["screen"], furthest >= STAGE_RECRUITER_SCREEN),
+            "source": pool.attributes["source"][kept],
+            "is_cleared": pool.attributes["is_cleared"].astype(np.bool_)[kept],
+            "furthest_stage": np.asarray(STAGE_NAMES, dtype=object)[furthest][kept],
+            "outcome": outcome[kept],
+            "application_date": _dates(days["applied"])[kept],
+            "recruiter_screen_date": _dates(days["screen"], furthest >= STAGE_RECRUITER_SCREEN)[
+                kept
+            ],
             "hiring_manager_review_date": _dates(
                 days["review"], furthest >= STAGE_HIRING_MANAGER_REVIEW
-            ),
-            "interview_date": _dates(days["interview"], furthest >= STAGE_INTERVIEW),
-            "offer_date": _dates(days["offer"], furthest >= STAGE_OFFER),
-            "outcome_date": _dates(outcome_day, ~in_process),
-            "was_offer_eligible": offer_eligible,
+            )[kept],
+            "interview_date": _dates(days["interview"], furthest >= STAGE_INTERVIEW)[kept],
+            "offer_date": _dates(days["offer"], furthest >= STAGE_OFFER)[kept],
+            "outcome_date": _dates(outcome_day, ~in_process)[kept],
+            "was_offer_eligible": offer_eligible[kept],
         }
-    )[keep].reset_index(drop=True)
+    )
+
+    move_application = np.repeat(np.arange(total), final - attached)
+    move_from = np.concatenate(
+        [np.arange(a, f) for a, f in zip(attached, final, strict=True) if f > a]
+        or [np.zeros(0, dtype=np.int64)]
+    ).astype(np.int64)
+    observed = keep[move_application]
+    move_application, move_from = move_application[observed], move_from[observed]
+    from_posting = sequence.control_number[move_from]
+    to_posting = sequence.control_number[move_from + 1]
+    moves = pd.DataFrame(
+        {
+            "application_id": id_of[move_application],
+            "from_requisition_id": sequence.requisition_id[move_from],
+            "to_requisition_id": sequence.requisition_id[move_from + 1],
+            "move_date": _dates(sequence.fill_day[move_from]),
+            "reason": np.where(from_posting == to_posting, MOVE_FILLED, MOVE_REPOSTED),
+            "is_evergreen_role": is_evergreen_role[role_of[move_application]],
+        }
+    )
+
+    filled_in_window = hire_index[days["decision"][hire_index] <= window_end]
+    filled_in_window = filled_in_window[keep[filled_in_window]]
+    requisition_fills = pd.DataFrame(
+        {
+            "requisition_id": sequence.requisition_id[slot_of[filled_in_window]],
+            "application_id": id_of[filled_in_window],
+            "filled_date": _dates(days["decision"][filled_in_window]),
+        }
+    )
     return FunnelResult(
         applications=applications,
+        moves=moves,
+        requisition_fills=requisition_fills,
         screen_pass_by_job_function=screen_pass,
         external_hires=int(hired.sum()),
         unfilled_external_openings=unfilled,
@@ -343,7 +448,87 @@ def run_external_funnel(
     )
 
 
-def _count_per_requisition(
+@dataclass
+class _RoleSequences:
+    """Each role's requisitions in the order candidates move through them (flat arrays)."""
+
+    start: IntArray  # first slot of each role
+    length: IntArray
+    requisition_id: npt.NDArray[np.object_]
+    control_number: IntArray
+    approved_day: IntArray
+    fill_day: IntArray  # NO_CUTOFF until filled
+
+
+def _role_sequences(
+    requisitions: pd.DataFrame,
+    control_numbers: pd.Series,
+    role_of_posting: IntArray,
+    needed_by_role: IntArray,
+) -> _RoleSequences:
+    """Roles that hire externally move through their external requisitions in approval order;
+    other roles keep every requisition (candidates stay on the first one)."""
+    posting_index = pd.Series(np.arange(len(control_numbers)), index=control_numbers.to_numpy())
+    role = role_of_posting[posting_index[requisitions["usajobs_control_number"]].to_numpy()]
+    hires_externally = needed_by_role[role] > 0
+    in_sequence = ~hires_externally | requisitions["fill_type"].eq("external").to_numpy()
+    approved = requisitions["approved_date"].to_numpy(dtype="datetime64[D]").astype(np.int64)
+    rows = np.flatnonzero(in_sequence)
+    rows = rows[
+        np.lexsort((requisitions["requisition_id"].to_numpy()[rows], approved[rows], role[rows]))
+    ]
+    length = np.bincount(role[rows], minlength=len(needed_by_role)).astype(np.int64)
+    start = np.r_[0, np.cumsum(length)[:-1]].astype(np.int64)
+    return _RoleSequences(
+        start=start,
+        length=length,
+        requisition_id=requisitions["requisition_id"].to_numpy(dtype=object)[rows],
+        control_number=requisitions["usajobs_control_number"].to_numpy(dtype=np.int64)[rows],
+        approved_day=approved[rows],
+        fill_day=np.full(len(rows), NO_CUTOFF, dtype=np.int64),
+    )
+
+
+def _rank_within(groups: IntArray) -> IntArray:
+    """0, 1, 2, ... within each run of equal values (groups must be sorted)."""
+    if len(groups) == 0:
+        return np.zeros(0, dtype=np.int64)
+    run_start = np.r_[0, np.flatnonzero(np.diff(groups)) + 1]
+    run_index = np.repeat(run_start, np.diff(np.r_[run_start, len(groups)]))
+    ranks: IntArray = (np.arange(len(groups)) - run_index).astype(np.int64)
+    return ranks
+
+
+def _attachments(
+    sequence: _RoleSequences,
+    role_of: IntArray,
+    applied_day: IntArray,
+    last_day: IntArray,
+    slot_of_hire: IntArray,
+) -> tuple[IntArray, IntArray]:
+    """(slot attached to on applying, slot at the end) for every application.
+
+    A candidate attaches to the role's first requisition not yet filled when they apply
+    (the last one if all are filled) and moves to the next each time their current one
+    fills before they leave. A hire ends on the requisition they fill.
+    """
+    scale = 10**6
+    fill = np.minimum(sequence.fill_day, scale - 1)
+    slot_role = np.repeat(np.arange(len(sequence.length)), sequence.length)
+    keys = slot_role * scale + fill
+    first = sequence.start[role_of]
+    last = first + sequence.length[role_of] - 1
+    attached = np.searchsorted(keys, role_of * scale + applied_day, side="right")
+    attached = np.clip(attached, first, last)
+    final = np.searchsorted(keys, role_of * scale + np.minimum(last_day, scale - 1), side="left")
+    final = np.clip(final, attached, last)
+    hired = slot_of_hire >= 0
+    final[hired] = slot_of_hire[hired]
+    attached[hired] = np.minimum(attached[hired], final[hired])
+    return attached.astype(np.int64), final.astype(np.int64)
+
+
+def _count_per_posting(
     mask: pd.Series, openings: pd.DataFrame, control_numbers: pd.Series
 ) -> IntArray:
     """Openings matching ``mask`` on each requisition, in requisition order."""
@@ -380,63 +565,63 @@ def _stage_entered_by(
 
 def _build_pool(
     rng: np.random.Generator,
-    requisitions: pd.DataFrame,
+    postings: pd.DataFrame,
     external_needed: IntArray,
     config: GeneratorConfig,
     scale: float,
 ) -> _Pool:
-    """First pool, first-pass rates derived from it, then top-ups for short requisitions."""
+    """First pool, first-pass rates derived from it, then top-ups for short postings."""
     funnel = config.funnel_external
-    counts = draw_applicant_counts(rng, requisitions, config, scale).to_numpy(dtype=np.int64)
-    requisition_of = np.repeat(np.arange(len(requisitions)), counts)
-    attributes = _draw_attributes(rng, requisition_of, requisitions, config)
+    counts = draw_applicant_counts(rng, postings, config, scale).to_numpy(dtype=np.int64)
+    posting_of = np.repeat(np.arange(len(postings)), counts)
+    attributes = _draw_attributes(rng, posting_of, postings, config)
     later_passes = funnel.screen_to_interview * funnel.interview_to_offer
-    requisition_rate = _derive_first_pass_rates(
-        requisition_of, attributes, external_needed, requisitions, later_passes
+    posting_rate = _derive_first_pass_rates(
+        posting_of, attributes, external_needed, postings, later_passes
     )
-    stages = _draw_stages(rng, requisition_of, attributes, requisition_rate, config)
-    is_top_up = np.zeros(len(requisition_of), dtype=bool)
+    stages = _draw_stages(rng, posting_of, attributes, posting_rate, config)
+    is_top_up = np.zeros(len(posting_of), dtype=bool)
 
     for _ in range(MAX_TOP_UP_ROUNDS):
         secured = np.bincount(
-            requisition_of[
+            posting_of[
                 stages["offer_eligible"].astype(np.bool_) & stages["accepts"].astype(np.bool_)
             ],
-            minlength=len(requisitions),
+            minlength=len(postings),
         )
         short = np.maximum(external_needed - secured, 0)
         if not short.any():
             break
         hire_chance = np.bincount(
-            requisition_of,
+            posting_of,
             weights=stages["hire_chance"].astype(np.float64),
-            minlength=len(requisitions),
-        ) / np.maximum(np.bincount(requisition_of, minlength=len(requisitions)), 1)
+            minlength=len(postings),
+        ) / np.maximum(np.bincount(posting_of, minlength=len(postings)), 1)
         extra = np.where(
             short > 0, np.ceil(short / np.maximum(hire_chance, MIN_HIRE_CHANCE)), 0
         ).astype(np.int64)
-        new_of = np.repeat(np.arange(len(requisitions)), extra)
-        new_attributes = _draw_attributes(rng, new_of, requisitions, config)
-        new_stages = _draw_stages(rng, new_of, new_attributes, requisition_rate, config)
-        requisition_of = np.concatenate([requisition_of, new_of])
+        new_of = np.repeat(np.arange(len(postings)), extra)
+        new_attributes = _draw_attributes(rng, new_of, postings, config)
+        new_stages = _draw_stages(rng, new_of, new_attributes, posting_rate, config)
+        posting_of = np.concatenate([posting_of, new_of])
         attributes = {k: np.concatenate([attributes[k], new_attributes[k]]) for k in attributes}
         stages = {k: np.concatenate([stages[k], new_stages[k]]) for k in stages}
         is_top_up = np.concatenate([is_top_up, np.ones(len(new_of), dtype=bool)])
-    return _Pool(requisition_of, attributes, stages, is_top_up)
+    return _Pool(posting_of, attributes, stages, is_top_up)
 
 
 def _draw_attributes(
     rng: np.random.Generator,
-    requisition_of: IntArray,
-    requisitions: pd.DataFrame,
+    posting_of: IntArray,
+    postings: pd.DataFrame,
     config: GeneratorConfig,
 ) -> dict[str, npt.NDArray[np.generic]]:
     """Source, clearance, hire multiplier and offer-accept probability per application."""
     funnel = config.funnel_external
-    total = len(requisition_of)
-    job_function = requisitions["job_function"].to_numpy()[requisition_of]
-    audience = requisitions["posting_audience"].to_numpy()[requisition_of]
-    clearance_process = requisitions["clearance_process"].to_numpy(dtype=object)[requisition_of]
+    total = len(posting_of)
+    job_function = postings["job_function"].to_numpy()[posting_of]
+    audience = postings["posting_audience"].to_numpy()[posting_of]
+    clearance_process = postings["clearance_process"].to_numpy(dtype=object)[posting_of]
 
     sources = list(config.applicants.source_shares)
     source_probabilities = np.array([config.applicants.source_shares[s] for s in sources])
@@ -472,10 +657,10 @@ def _draw_attributes(
 
 
 def _derive_first_pass_rates(
-    requisition_of: IntArray,
+    posting_of: IntArray,
     attributes: dict[str, npt.NDArray[np.generic]],
     external_needed: IntArray,
-    requisitions: pd.DataFrame,
+    postings: pd.DataFrame,
     later_passes: float,
 ) -> FloatArray:
     """First-pass rate per requisition (before multipliers) so expected hires = need.
@@ -488,11 +673,11 @@ def _derive_first_pass_rates(
         * later_passes
         * attributes["accept_probability"].astype(np.float64)
     )
-    unit = np.bincount(requisition_of, weights=weights, minlength=len(requisitions))
+    unit = np.bincount(posting_of, weights=weights, minlength=len(postings))
     needed = external_needed.astype(np.float64)
     safe_unit = np.where(unit > 0, unit, 1.0)
-    requisition_rate = np.where(unit > 0, needed / safe_unit, 0.0)
-    requisition_function = requisitions["job_function"].to_numpy()
+    posting_rate = np.where(unit > 0, needed / safe_unit, 0.0)
+    requisition_function = postings["job_function"].to_numpy()
     function_rate: dict[str, float] = {}
     for function in np.unique(requisition_function):
         in_function = (requisition_function == function) & (external_needed > 0)
@@ -501,14 +686,14 @@ def _derive_first_pass_rates(
             float(needed[in_function].sum()) / function_unit if function_unit else 0.0
         )
     fallback = np.array([function_rate[str(f)] for f in requisition_function])
-    return np.where(external_needed > 0, requisition_rate, fallback)
+    return np.where(external_needed > 0, posting_rate, fallback)
 
 
 def _draw_stages(
     rng: np.random.Generator,
-    requisition_of: IntArray,
+    posting_of: IntArray,
     attributes: dict[str, npt.NDArray[np.generic]],
-    requisition_rate: FloatArray,
+    posting_rate: FloatArray,
     config: GeneratorConfig,
 ) -> dict[str, npt.NDArray[np.generic]]:
     """Stages reached, offer eligibility and whether each candidate would accept an offer.
@@ -519,8 +704,8 @@ def _draw_stages(
     advantage survives thin pools.
     """
     funnel = config.funnel_external
-    total = len(requisition_of)
-    rate = requisition_rate[requisition_of]
+    total = len(posting_of)
+    rate = posting_rate[posting_of]
     boosted = rate * attributes["multiplier"].astype(np.float64)
     first_pass = np.minimum(boosted, 1.0)
     carry_over = np.maximum(boosted, 1.0) / np.maximum(rate, 1.0)
@@ -551,27 +736,28 @@ def _draw_stages(
 
 def _draw_stage_days(
     rng: np.random.Generator,
-    requisition_of: IntArray,
+    posting_of: IntArray,
     is_top_up: BoolArray,
-    staged_requisition: BoolArray,
-    requisitions: pd.DataFrame,
+    staged_posting: BoolArray,
+    pe7_posting: BoolArray,
+    postings: pd.DataFrame,
     config: GeneratorConfig,
 ) -> dict[str, IntArray]:
     """Day numbers (days since 1970-01-01) for entering each stage, as if it were reached."""
     funnel = config.funnel_external
-    total = len(requisition_of)
-    open_day = (
-        requisitions["position_open_date"].to_numpy(dtype="datetime64[D]").astype(np.int64)
-    )[requisition_of]
-    window_days = np.maximum(requisitions["days_open"].to_numpy(dtype=np.int64), 1)[requisition_of]
+    total = len(posting_of)
+    open_day = (postings["position_open_date"].to_numpy(dtype="datetime64[D]").astype(np.int64))[
+        posting_of
+    ]
+    window_days = np.maximum(postings["days_open"].to_numpy(dtype=np.int64), 1)[posting_of]
     # Staged postings and top-up applicants arrive evenly across the window.
-    even = staged_requisition[requisition_of] | is_top_up
+    even = staged_posting[posting_of] | is_top_up
     arrival_fraction = np.where(
         even, rng.random(total), rng.beta(1.0, funnel.arrival_beta_b, total)
     )
     applied = open_day + np.floor(arrival_fraction * window_days).astype(np.int64)
 
-    job_function = pd.Series(requisitions["job_function"].to_numpy()[requisition_of])
+    job_function = pd.Series(postings["job_function"].to_numpy()[posting_of])
     totals: FloatArray = (
         job_function.map(config.stage_days.total_by_job_function).to_numpy().astype(np.float64)
     )
@@ -582,9 +768,13 @@ def _draw_stage_days(
             for key in SEGMENT_KEYS
         ]
     )
-    pe4_unit = requisitions["business_unit_code"].to_numpy()[requisition_of] == (
+    pe4_unit = postings["business_unit_code"].to_numpy()[posting_of] == (
         config.planted_effects.pe4_business_unit
     )
+    # PE7: recruiter-owned stages run longer on their postings.
+    slow = pe7_posting[posting_of]
+    for segment in RECRUITER_OWNED_SEGMENTS:
+        segments[SEGMENT_KEYS.index(segment), slow] *= config.planted_effects.pe7_stage_multiplier
     review_days = segments[2] * funnel.hiring_manager_review_share
     review_days[pe4_unit] *= config.planted_effects.pe4_multiplier
     interview_days = segments[2] * (1.0 - funnel.hiring_manager_review_share)

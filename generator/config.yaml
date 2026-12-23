@@ -30,7 +30,17 @@ requisitions:
     value: 0.5
     basis: judgment                  # keeps headcount roughly level at ~15% separations
   long_open_days: 180                # spec: 6-12 months open
+  # Evergreen role (decided Dec 23): long-open postings with the same business unit, job
+  # series, level range and title, each reposted within this many days of the previous
+  # one's close. A single long-open posting is an evergreen role on its own.
+  evergreen_repost_window_days: 183  # judgment: 6 months
   opening_approval_lead_days: [0, 14]  # judgment: opening approved this many days before the posting opens
+
+recruiters:
+  # Recruiting team size per business unit follows its hiring volume year by year (decided Dec 23).
+  open_requisitions_per_recruiter:
+    value: 14
+    source: Gem 2025 Recruiting Benchmarks Report, job openings per recruiter (2024), pp. 24-25
 
 applicants:
   mean_per_opening_company:
@@ -332,6 +342,10 @@ planted_effects:
   PE4: {description: "One business unit has 30% longer hiring manager review", multiplier: 1.3, business_unit: RSCH}
   PE5: {description: "Reduction in force: one business unit lays off ~8% of staff in one month of 2023", share: 0.08, month: 2023-06, business_unit: STRAT}
   PE6: {description: "A small set of managers with 2x team attrition", multiplier: 2.0, manager_count: 12}
+  # Decided Dec 23: recruiter-owned stages (application review, recruiter screen to hiring
+  # manager review, interviews to offer) run 1.3x longer, and ~60% of badly recorded moves
+  # are theirs. Long-tenured: they stay with the company for the whole window.
+  PE7: {description: "A few recruiters are slower and keep the ATS less clean", stage_multiplier: 1.3, share_of_badly_recorded_moves: 0.6, recruiters_by_unit: {SHIP: 2, INFO: 1, RSCH: 1}}
 
 injected_issues:                     # test fixtures (spec section 7), not claims about the real world
   duplicate_candidate_profiles: 0.02
@@ -341,6 +355,13 @@ injected_issues:                     # test fixtures (spec section 7), not claim
   ats_stage_rename_date: 2021-07-01
   requisitions_closed_and_reopened: 0.04
   late_or_future_dated_terminations: 0.03
-  moved_to_later_requisition: 0.02   # of applications on multi-opening postings
+  # Moves between requisitions recorded badly (decided Dec 23): share of moves, by kind of role.
+  badly_recorded_moves:
+    evergreen: 0.10                  # evergreen roles are commonly tracked poorly
+    within_posting: 0.02             # ordinary postings with several requisitions
+    type_split:
+      left_behind: 0.6               # never moved; sits in process on a filled requisition
+      restarted_history: 0.2         # moved as a new application at Applied; old one left open
+      no_move_event: 0.2             # moved, but no move recorded
   # Rehires given a new worker ID: rehires.new_id_share.
   inconsistent_text_casing: widespread

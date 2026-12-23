@@ -54,7 +54,9 @@ def test_every_job_function_has_volume_and_stage_days() -> None:
 def test_lookups_fall_back_to_defaults() -> None:
     config = load_config()
     assert config.funnel_external.offer_accept("Engineering") == 0.76
-    assert config.funnel_external.offer_accept("People") == config.funnel_external.offer_accept_default
+    assert (
+        config.funnel_external.offer_accept("People") == config.funnel_external.offer_accept_default
+    )
     assert config.offers.compa_ratio("Engineering").mean == 1.04
     assert config.offers.compa_ratio("Legal").mean == 1.00
     assert config.work_arrangement.shares("Facilities & Trades")["onsite"] == 0.95
@@ -120,4 +122,10 @@ def test_hiring_manager_review_pass_completes_gems_screen_to_interview() -> None
 def test_withdrawal_shares_need_every_exit_stage(raw_config: dict[str, Any]) -> None:
     del raw_config["funnel_external"]["withdrawal_share_by_exit_stage"]["interview"]
     with pytest.raises(ConfigError, match="withdrawal_share_by_exit_stage: needs exactly"):
+        _parse(raw_config)
+
+
+def test_bad_move_split_must_add_up(raw_config: dict[str, Any]) -> None:
+    raw_config["injected_issues"]["badly_recorded_moves"]["type_split"]["left_behind"] = 0.5
+    with pytest.raises(ConfigError, match="type_split: shares must add up to 1"):
         _parse(raw_config)
