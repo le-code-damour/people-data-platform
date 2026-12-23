@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import pairwise
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -9,9 +12,14 @@ import pytest
 from generator.config import BAD_MOVE_TYPES, GeneratorConfig, load_config
 from generator.recruiters import (
     ASSIGNED,
+    DESK_NON_EXEMPT,
     REASSIGNED,
     ROLE_RECRUITER,
+    ROLE_RECRUITING_MANAGER,
     RecruiterPlan,
+    _Recruiter,
+    _staff_managers,
+    expected_open_days,
     plan_recruiters,
     recruiters_needed,
 )
@@ -26,9 +34,13 @@ def config() -> GeneratorConfig:
 
 
 def _requisitions(
-    count_by_unit: dict[str, int], year_count: int = 10, evergreen_every: int = 0
+    count_by_unit: dict[str, int],
+    year_count: int = 10,
+    evergreen_every: int = 0,
+    non_exempt_every: int = 0,
 ) -> pd.DataFrame:
-    """Requisitions spread evenly over the window; every n-th posting joins an evergreen role."""
+    """Requisitions spread evenly over the window; every n-th posting joins an evergreen role
+    (or is non-exempt). Levels cycle L3-L9 so workload weights vary."""
     rows = []
     rng = np.random.default_rng(1)
     control = 1
@@ -38,13 +50,19 @@ def _requisitions(
                 opened = pd.Timestamp(f"{year}-01-01") + pd.Timedelta(
                     days=int(rng.integers(0, 330))
                 )
-                role = f"EG-{unit}" if evergreen_every and control % evergreen_every == 0 else None
+                role = (
+                    f"EG-{unit}-{(control // evergreen_every) % 10}"  # ten roles per unit
+                    if evergreen_every and control % evergreen_every == 0
+                    else None
+                )
                 rows.append(
                     {
                         "usajobs_control_number": control,
                         "requisition_id": f"{control}-01",
                         "business_unit_code": unit,
                         "job_function": "Engineering",
+                        "level_code": f"L{3 + control % 7}",
+                        "is_exempt": not (non_exempt_every and control % non_exempt_every == 0),
                         "approved_date": opened,
                         "position_close_date": opened + pd.Timedelta(days=14),
                         "evergreen_role_id": role,
@@ -59,11 +77,84 @@ def test_team_size_follows_volume_at_the_workload_target(config: GeneratorConfig
     requisitions = _requisitions({"SHIP": 1000, "INFO": 20, "RSCH": 200, "STRAT": 50})
     needed = recruiters_needed(requisitions, config).set_index(["business_unit_code", "year"])
     middle = needed.xs(2020, level="year")
-    target = config.recruiters.open_requisitions_per_recruiter
+    settings = config.recruiters
+    averages = middle["average_open_requisitions"].astype(float).to_dict()
+    teams = middle["recruiters_needed"].astype(int).to_dict()
     for unit in UNITS:
-        average = float(middle["average_open_requisitions"].astype(float)[unit])
-        assert middle.loc[unit, "recruiters_needed"] == max(1, round(average / target))
-    assert middle.loc["INFO", "recruiters_needed"] == 1  # never below one recruiter
+        expected = averages[unit] / settings.open_requisitions_per_recruiter
+        assert abs(teams[unit] - max(1.0, expected)) <= 1.0  # desks round separately
+    assert teams["INFO"] == 1  # never below one recruiter
+    assert teams["SHIP"] == pytest.approx(
+        averages["SHIP"] / settings.open_requisitions_per_recruiter, abs=1.5
+    )  # steady volume: sized on the average
+
+
+def test_non_exempt_desk_only_where_volume_supports_one(config: GeneratorConfig) -> None:
+    # A fifth of requisitions non-exempt: SHIP's share needs several recruiters, INFO's none.
+    requisitions = _requisitions(
+        {"SHIP": 1500, "INFO": 60, "RSCH": 60, "STRAT": 60}, year_count=3, non_exempt_every=5
+    )
+    plan = plan_recruiters(np.random.default_rng(11), requisitions, config)
+    team = plan.team_size.set_index(["business_unit_code", "year"])
+    assert team.loc[("SHIP", 2018), "has_non_exempt_desk"]
+    assert not team.loc[("INFO", 2018), "has_non_exempt_desk"]
+    assert int(team["recruiters_needed_non_exempt"].astype(int)[("SHIP", 2018)]) >= 1
+    # Non-exempt requisitions in SHIP go to recruiters on the non-exempt desk.
+    first = plan.assignments[plan.assignments["reason"].eq(ASSIGNED)].merge(
+        requisitions, on="requisition_id"
+    )
+    ship = first[first["business_unit_code"].eq("SHIP")]
+    desks = plan.desks
+    on_desk = ship.merge(desks, on="recruiter_id")
+    on_desk = on_desk[
+        (on_desk["start_date"] <= on_desk["assigned_date"])
+        & (on_desk["end_date"].isna() | (on_desk["end_date"] > on_desk["assigned_date"]))
+    ]
+    in_2018 = on_desk["assigned_date"].dt.year.eq(2018)
+    assert (on_desk.loc[in_2018 & ~on_desk["is_exempt"], "desk"] == DESK_NON_EXEMPT).mean() > 0.95
+    assert (on_desk.loc[in_2018 & on_desk["is_exempt"], "desk"] != DESK_NON_EXEMPT).all()
+    # PE7 recruiters stay on the exempt desk.
+    pe7 = plan.recruiters.loc[plan.recruiters["is_pe7"], "recruiter_id"]
+    assert not desks.loc[desks["recruiter_id"].isin(pe7), "desk"].eq(DESK_NON_EXEMPT).any()
+
+
+def _share_of_days_above(plan: RecruiterPlan, requisitions: pd.DataFrame, limit: int) -> float:
+    start, end = expected_open_days(requisitions, load_config())
+    spans = pd.DataFrame({"requisition_id": requisitions["requisition_id"], "s": start, "e": end})
+    held = plan.assignments.merge(spans, on="requisition_id")
+    held["day"] = held["assigned_date"].to_numpy(dtype="datetime64[D]").astype(np.int64)
+    held = held.sort_values(["requisition_id", "day"])
+    held["until"] = held.groupby("requisition_id")["day"].shift(-1).fillna(held["e"])
+    days = np.arange(int(held["day"].min()), int(held["until"].max()))
+    above = observed = 0
+    for _, rows in held.groupby("recruiter_id"):
+        open_count = np.searchsorted(np.sort(rows["day"]), days, side="right") - np.searchsorted(
+            np.sort(rows["until"]), days, side="right"
+        )
+        above += int((open_count > limit).sum())
+        observed += int((open_count > 0).sum())
+    return above / observed
+
+
+def test_soft_ceiling_reduces_time_above_it(config: GeneratorConfig) -> None:
+    requisitions = _requisitions(
+        {"SHIP": 600, "INFO": 200, "RSCH": 100, "STRAT": 100}, year_count=3
+    )
+    ceiling = config.recruiters.max_open_requisitions
+    no_ceiling = replace(
+        config, recruiters=replace(config.recruiters, max_open_requisitions=10_000)
+    )
+    with_ceiling = _share_of_days_above(
+        plan_recruiters(np.random.default_rng(12), requisitions, config), requisitions, ceiling
+    )
+    without = _share_of_days_above(
+        plan_recruiters(np.random.default_rng(12), requisitions, no_ceiling), requisitions, ceiling
+    )
+    assert with_ceiling < without
+    plan = plan_recruiters(np.random.default_rng(12), requisitions, config)
+    capacities = plan.recruiters.loc[plan.recruiters["role"].eq(ROLE_RECRUITER), "capacity"]
+    low, high = config.recruiters.capacity_range
+    assert capacities.between(low, high).all() and capacities.std() > 0.5
 
 
 def test_volume_drop_shrinks_the_team(config: GeneratorConfig) -> None:
@@ -184,6 +275,51 @@ def test_bad_moves_hit_the_rates_split_and_pe7_concentration(config: GeneratorCo
         assert shares[move_type] == pytest.approx(
             issues.badly_recorded_move_split[move_type], abs=0.03
         )
+
+
+def test_pe7_recruiters_get_steered_evergreen_roles(config: GeneratorConfig) -> None:
+    requisitions, plan = _plan(config)
+    first = plan.assignments[plan.assignments["reason"].eq(ASSIGNED)].merge(
+        requisitions, on="requisition_id"
+    )
+    held = (
+        first.dropna(subset=["evergreen_role_id"])
+        .groupby("recruiter_id")["evergreen_role_id"]
+        .nunique()
+    )
+    low, _ = config.planted_effects.pe7_evergreen_roles_per_recruiter
+    pe7 = plan.recruiters[plan.recruiters["is_pe7"]]
+    assert len(pe7) == sum(config.planted_effects.pe7_recruiters_by_unit.values())
+    for _, recruiter in pe7.iterrows():  # ten roles per unit: enough for everyone's minimum
+        assert held.get(recruiter["recruiter_id"], 0) >= low
+
+
+def test_recruiting_managers_turn_over_with_level_based_vacancies(
+    config: GeneratorConfig,
+) -> None:
+    settings = config.recruiters
+    window_start = int(np.datetime64(config.window.start, "D").astype(np.int64))
+    gaps: dict[str, list[int]] = {"L6": [], "L8": []}
+    exits = 0
+    manager_years = 0.0
+    rng = np.random.default_rng(13)
+    for _ in range(800):
+        for level, level_gaps in gaps.items():
+            first = _Recruiter(1, "SHIP", ROLE_RECRUITING_MANAGER, window_start, level_code=level)
+            seat = _staff_managers(rng, first, config, [1])
+            for previous, successor in pairwise(seat):
+                assert previous.end is not None
+                level_gaps.append(successor.start - previous.end)
+            exits += sum(m.end is not None for m in seat)
+            end = int(np.datetime64(config.window.end, "D").astype(np.int64))
+            manager_years += sum(((m.end or end) - m.start) / 365.25 for m in seat)
+    assert exits / manager_years == pytest.approx(
+        settings.recruiting_manager_annual_exit_rate, abs=0.01
+    )
+    low, high = settings.recruiting_manager_vacancy_days
+    for level, values in gaps.items():
+        assert min(values) >= low and max(values) <= high
+        assert np.mean(values) == pytest.approx(settings.vacancy_mean_days(level), abs=2.0)
 
 
 def test_starting_team_takes_worker_ids_from_the_units_people_function(

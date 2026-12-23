@@ -39,6 +39,16 @@ CLEARANCE_PROCESSES: tuple[str, ...] = ("Secret", "Top Secret")
 # Ways a move between requisitions can be recorded badly (injected issue).
 BAD_MOVE_TYPES: tuple[str, ...] = ("left_behind", "restarted_history", "no_move_event")
 # Stages a candidate can leave before an offer (withdrawal shares are set per stage).
+# Stage segments PE7's recruiters change (interview scheduling is the non-HM part of
+# hiring_manager_review_to_interviews_done).
+PE7_SEGMENTS: tuple[str, ...] = (
+    "application_to_recruiter_screen",
+    "recruiter_screen_to_hiring_manager_review",
+    "interview_scheduling",
+    "interviews_to_offer",
+)
+# Recruiting manager vacancy means are keyed by these level bands (L6 and below, L7, L8+).
+VACANCY_LEVEL_BANDS: tuple[str, ...] = ("L6", "L7", "L8")
 WITHDRAWAL_EXIT_STAGES: tuple[str, ...] = (
     "application_review",
     "recruiter_screen",
@@ -211,6 +221,30 @@ class Requisitions:
 @dataclass(frozen=True)
 class Recruiters:
     open_requisitions_per_recruiter: float
+    level_weights: dict[str, float]
+    """Workload weight per level code (every level; 1.0 unless configured)."""
+    capacity_range: tuple[float, float]
+    max_open_requisitions: int
+    non_exempt_desk_minimum_recruiters: float
+    recruiter_replacement_lag_days: tuple[int, int]
+    recruiting_manager_annual_exit_rate: float
+    recruiting_manager_vacancy_days: tuple[int, int]
+    recruiting_manager_vacancy_mean_days: dict[str, float]
+
+    def vacancy_mean_days(self, level_code: str | None) -> float:
+        """Mean vacancy for a recruiting manager at this level (unknown level: L7's)."""
+        number = int(level_code[1:]) if level_code else 7
+        band = "L6" if number <= 6 else ("L7" if number == 7 else "L8")
+        return self.recruiting_manager_vacancy_mean_days[band]
+
+
+@dataclass(frozen=True)
+class ExemptStatus:
+    hourly_salary_type: str
+    non_exempt_levels: tuple[str, ...]
+    technician_and_clerical_max_level: int
+    technician_and_clerical_series: tuple[str, ...]
+    student_trainee_series_suffix: str
 
 
 @dataclass(frozen=True)
@@ -404,7 +438,12 @@ class PlantedEffects:
     pe5_business_unit: str
     pe6_multiplier: float
     pe6_manager_count: int
-    pe7_stage_multiplier: float
+    pe7_stage_multipliers: dict[str, float]
+    pe7_rejection_multiplier: float
+    pe7_evergreen_roles_per_recruiter: tuple[int, int]
+    pe7_late_stage_updates: dict[str, float]
+    pe7_late_stage_update_days: tuple[int, int]
+    pe7_wrong_or_skipped_stages: dict[str, float]
     pe7_share_of_badly_recorded_moves: float
     pe7_recruiters_by_unit: dict[str, int]
     descriptions: dict[str, str]
@@ -431,6 +470,7 @@ class GeneratorConfig:
     company: Company
     requisitions: Requisitions
     recruiters: Recruiters
+    exempt_status: ExemptStatus
     applicants: Applicants
     internal_candidates: InternalCandidates
     funnel_external: FunnelExternal
@@ -511,12 +551,59 @@ def _parse_requisitions(raw: Mapping[str, Any]) -> Requisitions:
 def _parse_recruiters(raw: Mapping[str, Any]) -> Recruiters:
     path = "recruiters."
     section = _section(raw, "recruiters", "")
-    return Recruiters(
-        open_requisitions_per_recruiter=_positive(
-            _section(section, "open_requisitions_per_recruiter", path),
-            "value",
-            f"{path}open_requisitions_per_recruiter.",
+    weights = _numbers_by_key(section, "level_weights", path)
+    _subset_of(weights, LEVEL_CODES, f"{path}level_weights")
+    if any(value <= 0 for value in weights.values()):
+        raise ConfigError(f"{path}level_weights: weights must be positive")
+    capacity = _range(section, "capacity_range", path)
+    target = _positive(
+        _section(section, "open_requisitions_per_recruiter", path),
+        "value",
+        f"{path}open_requisitions_per_recruiter.",
+    )
+    ceiling = _integer(section, "max_open_requisitions", path)
+    if not capacity[0] <= target <= capacity[1] <= ceiling:
+        raise ConfigError(
+            f"{path}: expected capacity low <= target <= capacity high <= max_open_requisitions"
         )
+    vacancy = _range(section, "recruiting_manager_vacancy_days", path)
+    vacancy_means = _numbers_by_key(section, "recruiting_manager_vacancy_mean_days", path)
+    _require_keys(vacancy_means, VACANCY_LEVEL_BANDS, f"{path}recruiting_manager_vacancy_mean_days")
+    if not all(vacancy[0] < mean < vacancy[1] for mean in vacancy_means.values()):
+        raise ConfigError(
+            f"{path}recruiting_manager_vacancy_mean_days: means must be inside the range"
+        )
+    lag = _range(section, "recruiter_replacement_lag_days", path)
+    return Recruiters(
+        open_requisitions_per_recruiter=target,
+        level_weights={level: weights.get(level, 1.0) for level in LEVEL_CODES},
+        capacity_range=capacity,
+        max_open_requisitions=ceiling,
+        non_exempt_desk_minimum_recruiters=_positive(
+            section, "non_exempt_desk_minimum_recruiters", path
+        ),
+        recruiter_replacement_lag_days=(int(lag[0]), int(lag[1])),
+        recruiting_manager_annual_exit_rate=_probability(
+            section, "recruiting_manager_annual_exit_rate", path
+        ),
+        recruiting_manager_vacancy_days=(int(vacancy[0]), int(vacancy[1])),
+        recruiting_manager_vacancy_mean_days=vacancy_means,
+    )
+
+
+def _parse_exempt_status(raw: Mapping[str, Any]) -> ExemptStatus:
+    path = "exempt_status."
+    section = _section(raw, "exempt_status", "")
+    levels = _text_list(section, "non_exempt_levels", path)
+    _subset_of(levels, LEVEL_CODES, f"{path}non_exempt_levels")
+    max_level = _text(section, "technician_and_clerical_max_level", path)
+    _subset_of((max_level,), LEVEL_CODES, f"{path}technician_and_clerical_max_level")
+    return ExemptStatus(
+        hourly_salary_type=_text(section, "hourly_salary_type", path),
+        non_exempt_levels=levels,
+        technician_and_clerical_max_level=int(max_level[1:]),
+        technician_and_clerical_series=_text_list(section, "technician_and_clerical_series", path),
+        student_trainee_series_suffix=_text(section, "student_trainee_series_suffix", path),
     )
 
 
@@ -912,6 +999,18 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
             effects["PE7"], "recruiters_by_unit", f"{path}PE7."
         ).items()
     }
+    pe7_multipliers = _numbers_by_key(effects["PE7"], "stage_multipliers", f"{path}PE7.")
+    _require_keys(pe7_multipliers, PE7_SEGMENTS, f"{path}PE7.stage_multipliers")
+    if any(value <= 0 for value in pe7_multipliers.values()):
+        raise ConfigError(f"{path}PE7.stage_multipliers: multipliers must be positive")
+    pe7_roles = _range(effects["PE7"], "evergreen_roles_per_recruiter", f"{path}PE7.")
+    pe7_late_days = _range(effects["PE7"], "late_stage_update_days", f"{path}PE7.")
+
+    def _pe7_rates(key: str) -> dict[str, float]:
+        rates = _numbers_by_key(effects["PE7"], key, f"{path}PE7.", probabilities=True)
+        _require_keys(rates, ("pe7", "others"), f"{path}PE7.{key}")
+        return rates
+
     pe1_years = _range(effects["PE1"], "years", f"{path}PE1.")
     pe1_function = _text(effects["PE1"], "job_function", f"{path}PE1.")
     if pe1_function not in JOB_FUNCTIONS:
@@ -936,7 +1035,12 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
         pe5_business_unit=pe5_unit,
         pe6_multiplier=_positive(effects["PE6"], "multiplier", f"{path}PE6."),
         pe6_manager_count=_integer(effects["PE6"], "manager_count", f"{path}PE6."),
-        pe7_stage_multiplier=_positive(effects["PE7"], "stage_multiplier", f"{path}PE7."),
+        pe7_stage_multipliers=pe7_multipliers,
+        pe7_rejection_multiplier=_positive(effects["PE7"], "rejection_multiplier", f"{path}PE7."),
+        pe7_evergreen_roles_per_recruiter=(int(pe7_roles[0]), int(pe7_roles[1])),
+        pe7_late_stage_updates=_pe7_rates("late_stage_updates"),
+        pe7_late_stage_update_days=(int(pe7_late_days[0]), int(pe7_late_days[1])),
+        pe7_wrong_or_skipped_stages=_pe7_rates("wrong_or_skipped_stages"),
         pe7_share_of_badly_recorded_moves=_probability(
             effects["PE7"], "share_of_badly_recorded_moves", f"{path}PE7."
         ),
@@ -986,6 +1090,7 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
         company=_parse_company(raw, demographics),
         requisitions=_parse_requisitions(raw),
         recruiters=_parse_recruiters(raw),
+        exempt_status=_parse_exempt_status(raw),
         applicants=_parse_applicants(raw),
         internal_candidates=_parse_internal(raw),
         funnel_external=_parse_funnel(raw),

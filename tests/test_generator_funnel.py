@@ -158,8 +158,12 @@ def test_applications_average_the_target_including_top_ups(
     result: RecruitingResult, config: GeneratorConfig
 ) -> None:
     per_requisition = len(result.funnel.applications) / len(result.requisitions)
-    assert per_requisition == pytest.approx(config.applicants.mean_per_opening_company, rel=0.15)
-    assert result.funnel.pool_scale < 1.0
+    # A loose bound on this small fixture (a third of its drawn applicants cannot apply, so
+    # the one-step correction is noisy); the self-check holds the real data to +/- 3.
+    assert per_requisition == pytest.approx(config.applicants.mean_per_opening_company, rel=0.3)
+    # Some drawn applicants could not apply (no approved requisition open), and the pool
+    # was drawn larger to keep the target.
+    assert result.funnel.dropped_no_open_requisition > 0
 
 
 def test_candidates_move_only_within_their_role(result: RecruitingResult) -> None:
@@ -204,7 +208,7 @@ def test_move_history_is_continuous(result: RecruitingResult) -> None:
     assert (last["to_requisition_id"] == last["requisition_id"]).all()
 
 
-def test_pe7_recruiters_lengthen_recruiter_owned_stages(config: GeneratorConfig) -> None:
+def test_pe7_track_early_slack_in_the_middle_and_reject_slowly(config: GeneratorConfig) -> None:
     postings = _prepared(config, requisition_row(1), requisition_row(2))
     count = 40_000
     posting_of = np.repeat(np.array([0, 1], dtype=np.int64), count)
@@ -217,10 +221,63 @@ def test_pe7_recruiters_lengthen_recruiter_owned_stages(config: GeneratorConfig)
         postings,
         config,
     )
-    to_screen = days["screen"] - days["applied"]
-    ratio = to_screen[:count].mean() / to_screen[count:].mean()
-    assert ratio == pytest.approx(config.planted_effects.pe7_stage_multiplier, rel=0.05)
-    hiring_manager = days["interview"] - days["review"]  # not recruiter-owned
-    assert hiring_manager[:count].mean() / hiring_manager[count:].mean() == pytest.approx(
-        1.0, abs=0.05
+    effects = config.planted_effects
+    multipliers = effects.pe7_stage_multipliers
+
+    def ratio(later: str, earlier: str) -> float:
+        span = days[later] - days[earlier]
+        return float(span[:count].mean() / span[count:].mean())
+
+    assert ratio("screen", "applied") == pytest.approx(
+        multipliers["application_to_recruiter_screen"], rel=0.05
     )
+    assert ratio("review", "screen") == pytest.approx(
+        multipliers["recruiter_screen_to_hiring_manager_review"], rel=0.05
+    )
+    assert ratio("interview", "review") == pytest.approx(1.0, abs=0.05)  # the hiring manager's
+    assert ratio("interviews_done", "interview") == pytest.approx(
+        multipliers["interview_scheduling"], rel=0.05
+    )
+    assert ratio("offer", "interviews_done") == pytest.approx(
+        multipliers["interviews_to_offer"], rel=0.05
+    )
+    # A rejection takes rejection_multiplier x the normal time of the step it ends.
+    rejected_at_screen = days["rejected_at_recruiter_screen"] - days["screen"]
+    normal = days["review"] - days["screen"]
+    assert rejected_at_screen[:count].mean() / normal[count:].mean() == pytest.approx(
+        effects.pe7_rejection_multiplier, rel=0.05
+    )
+    assert (days["rejected_at_recruiter_screen"][count:] == days["review"][count:]).all()
+
+
+def test_candidates_apply_only_while_an_approved_requisition_is_open(
+    result: RecruitingResult,
+) -> None:
+    requisitions = result.requisitions.assign(role=_role_of_requisition(result).to_numpy())
+    hiring = requisitions.groupby("role")["fill_type"].transform(lambda t: t.eq("external").any())
+    candidates = requisitions[~hiring | requisitions["fill_type"].eq("external")]
+    applications = result.funnel.applications
+    applications = applications.assign(
+        role=applications["evergreen_role_id"].fillna(
+            applications["usajobs_control_number"].astype(str)
+        )
+    )
+    pairs = applications.merge(candidates[["role", "approved_date", "filled_date"]], on="role")
+    open_then = (pairs["approved_date"] <= pairs["application_date"]) & (
+        pairs["filled_date"].isna() | (pairs["filled_date"] > pairs["application_date"])
+    )
+    assert open_then.groupby(pairs["application_id"]).any().all()
+    assert set(pairs["application_id"]) == set(applications["application_id"])
+    # Every application's first requisition was already approved when they applied.
+    # Moves are listed in order along each application's chain (same-day moves tie on date).
+    first = result.moves.drop_duplicates("application_id").set_index("application_id")[
+        "from_requisition_id"
+    ]
+    attached = applications.set_index("application_id")
+    start = (
+        pd.Series(attached.index, index=attached.index)
+        .map(first.to_dict())
+        .fillna(attached["requisition_id"])
+    )
+    approved = requisitions.set_index("requisition_id")["approved_date"]
+    assert (approved[start].to_numpy() <= attached["application_date"].to_numpy()).all()

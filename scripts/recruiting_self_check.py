@@ -21,7 +21,7 @@ from generator.funnel import (
     STAGE_NAMES,
 )
 from generator.inputs import load_inputs
-from generator.recruiters import ROLE_RECRUITER
+from generator.recruiters import ROLE_RECRUITER, expected_open_days
 from generator.simulate_recruiting import RecruitingResult, simulate_recruiting
 
 
@@ -194,26 +194,171 @@ def run_checks(
         )
     )
 
+    # Ordinary postings only: evergreen roles' hires also wait for staged approvals, and PE7
+    # hold a larger share of those roles.
     pe7_posting = requisitions.groupby("usajobs_control_number")["is_pe7_recruiter"].any()
-    hired = applications[applications["outcome"].eq(OUTCOME_HIRED)]
+    hired = applications[
+        applications["outcome"].eq(OUTCOME_HIRED) & applications["evergreen_role_id"].isna()
+    ]
     on_pe7 = hired["usajobs_control_number"].map(pe7_posting).astype(bool)
     days = (hired["outcome_date"] - hired["application_date"]).dt.days
     split = config.stage_days.external_split
-    owned = (
-        split["application_to_recruiter_screen"]
-        + split["recruiter_screen_to_hiring_manager_review"]
-        + split["interviews_to_offer"]
-    )
-    expected = 1 + owned * (config.planted_effects.pe7_stage_multiplier - 1)
+    share = {
+        "application_to_recruiter_screen": split["application_to_recruiter_screen"],
+        "recruiter_screen_to_hiring_manager_review": split[
+            "recruiter_screen_to_hiring_manager_review"
+        ],
+        "interview_scheduling": split["hiring_manager_review_to_interviews_done"]
+        * (1 - config.funnel_external.hiring_manager_review_share),
+        "interviews_to_offer": split["interviews_to_offer"],
+    }
+    multipliers = config.planted_effects.pe7_stage_multipliers
+    expected = 1 + sum(share[key] * (multipliers[key] - 1) for key in share)
     checks.append(
         Check(
-            "days to hire, PE7 postings / others",
+            "days to hire, PE7 ordinary postings / others",
             float(days[on_pe7].mean() / days[~on_pe7].mean()),
             expected,
             0.06,
         )
     )
+    checks.extend(_approval_checks(result))
+    checks.extend(_desk_and_workload_checks(result, config))
     return checks
+
+
+def _role(requisitions: pd.DataFrame) -> pd.Series:
+    return requisitions["evergreen_role_id"].fillna(
+        requisitions["usajobs_control_number"].astype(str)
+    )
+
+
+def _approval_checks(result: RecruitingResult) -> list[Check]:
+    """Every application arrived while its role had an approved requisition still open."""
+    requisitions = result.requisitions.assign(role=_role(result.requisitions))
+    hires_externally = requisitions.groupby("role")["fill_type"].transform(
+        lambda types: types.eq("external").any()
+    )
+    candidates = requisitions[~hires_externally | requisitions["fill_type"].eq("external")]
+    applications = result.funnel.applications[["application_id", "application_date"]].assign(
+        role=result.funnel.applications["evergreen_role_id"].fillna(
+            result.funnel.applications["usajobs_control_number"].astype(str)
+        )
+    )
+    pairs = applications.merge(candidates[["role", "approved_date", "filled_date"]], on="role")
+    open_then = (pairs["approved_date"] <= pairs["application_date"]) & (
+        pairs["filled_date"].isna() | (pairs["filled_date"] > pairs["application_date"])
+    )
+    covered = open_then.groupby(pairs["application_id"]).any()
+    return [
+        Check(
+            "applications arriving with no approved requisition open",
+            int((~covered).sum()),
+            0,
+            0,
+        )
+    ]
+
+
+def _desk_and_workload_checks(result: RecruitingResult, config: GeneratorConfig) -> list[Check]:
+    plan = result.recruiters
+    settings = config.recruiters
+    team = plan.team_size
+    checks = [
+        Check(
+            "Information Systems years with a non-exempt desk",
+            int(team.loc[team["business_unit_code"].eq("INFO"), "has_non_exempt_desk"].sum()),
+            0,
+            0,
+        ),
+        Check(
+            "Ship Systems years without a non-exempt desk",
+            int((~team.loc[team["business_unit_code"].eq("SHIP"), "has_non_exempt_desk"]).sum()),
+            0,
+            0,
+        ),
+    ]
+    # Steered evergreen roles: PE7 recruiters' evergreen roles within the configured range
+    # (capped by what the unit has).
+    first = result.requisitions.dropna(subset=["evergreen_role_id"])
+    pe7_roles = (
+        first[first["is_pe7_recruiter"]].groupby("recruiter_id")["evergreen_role_id"].nunique()
+    )
+    low, _ = config.planted_effects.pe7_evergreen_roles_per_recruiter
+    pe7 = plan.recruiters[plan.recruiters["is_pe7"]]
+    unit_roles = first.groupby("business_unit_code")["evergreen_role_id"].nunique()
+    outside = 0
+    for _, recruiter in pe7.iterrows():
+        held = int(pe7_roles.get(recruiter["recruiter_id"], 0))
+        available = int(unit_roles.get(recruiter["business_unit_code"], 0))
+        if held < min(low, available):  # more is fine: they also get roles by workload
+            outside += 1
+    checks.append(Check("PE7 recruiters below their steered evergreen roles", outside, 0, 0))
+
+    managers = plan.recruiters[plan.recruiters["role"].eq("Recruiting manager")]
+    left = managers["end_reason"].eq("Left the company")
+    years = (
+        (
+            managers["end_date"].fillna(pd.Timestamp(config.window.end)) - managers["start_date"]
+        ).dt.days
+        / 365.25
+    ).sum()
+    rate = settings.recruiting_manager_annual_exit_rate
+    checks.append(
+        Check(
+            "recruiting manager exits per manager-year (2 SE of this small sample)",
+            float(left.sum() / years),
+            rate,
+            2 * float(np.sqrt(rate / years)),
+        )
+    )
+    successors = managers.sort_values("start_date").groupby("business_unit_code")
+    gaps = (
+        successors["start_date"].shift(-1) - managers.sort_values("start_date")["end_date"]
+    ).dt.days
+    low_gap, high_gap = settings.recruiting_manager_vacancy_days
+    checks.append(
+        Check(
+            "recruiting manager vacancies outside the range",
+            int(((gaps.dropna() < low_gap) | (gaps.dropna() > high_gap)).sum()),
+            0,
+            0,
+        )
+    )
+    return checks
+
+
+def _open_by_recruiter_day(result: RecruitingResult, config: GeneratorConfig) -> pd.Series:
+    """Open requisitions (the workload estimate) per recruiter per day they held any."""
+    start, end = expected_open_days(result.requisitions, config)
+    spans = pd.DataFrame(
+        {"requisition_id": result.requisitions["requisition_id"], "open": start, "close": end}
+    )
+    held = result.recruiters.assignments.assign(
+        day=result.recruiters.assignments["assigned_date"]
+        .to_numpy(dtype="datetime64[D]")
+        .astype(np.int64)
+    ).merge(spans, on="requisition_id")
+    held = held.sort_values(["requisition_id", "day"])
+    held["until"] = held.groupby("requisition_id")["day"].shift(-1).fillna(held["close"])
+    held["from"] = np.maximum(held["day"], held["open"])
+    events = pd.concat(
+        [
+            pd.DataFrame({"recruiter_id": held["recruiter_id"], "day": held["from"], "step": 1}),
+            pd.DataFrame({"recruiter_id": held["recruiter_id"], "day": held["until"], "step": -1}),
+        ]
+    ).sort_values(["recruiter_id", "day", "step"])
+    events = events.groupby(["recruiter_id", "day"])["step"].sum().reset_index()
+    events["open"] = events.groupby("recruiter_id")["step"].cumsum()
+    events["next"] = events.groupby("recruiter_id")["day"].shift(-1)
+    events = events.dropna(subset=["next"])
+    events = events[events["open"] > 0]
+    return pd.Series(
+        np.repeat(events["open"].to_numpy(), (events["next"] - events["day"]).astype(np.int64)),
+        index=np.repeat(
+            events["recruiter_id"].to_numpy(), (events["next"] - events["day"]).astype(np.int64)
+        ),
+    )
 
 
 def main() -> None:
@@ -230,6 +375,17 @@ def main() -> None:
     print(
         "interview -> offer: %.3f (accepted Dec 23 at ~0.23 on hiring postings)"
         % ((rank > 3).sum() / (rank >= 3).sum())
+    )
+    print(
+        "dropped: could not apply (no approved requisition open):",
+        f"{result.funnel.dropped_no_open_requisition:,}",
+    )
+    open_days = _open_by_recruiter_day(result, config)
+    ceiling = config.recruiters.max_open_requisitions
+    print(
+        f"recruiter-days above the soft ceiling of {ceiling}: {(open_days > ceiling).mean():.3f}"
+        f"; above {ceiling + 4}: {(open_days > ceiling + 4).mean():.3f}"
+        f"; most at once: {int(open_days.max())}"
     )
     for check in checks:
         print(check.line())

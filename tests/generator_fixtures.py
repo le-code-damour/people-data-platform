@@ -106,7 +106,7 @@ def recruiting_postings() -> pd.DataFrame:
     - 9005: long-open, same title, reposted more than 6 months after 9003 (a new role).
     - 9006: an ordinary posting with 6 openings (moves within one posting).
     - 9007: still accepting applications when the data ends (Open).
-    - 9008: cancelled.
+    - 9008: cancelled, 4 openings.
     """
     evergreen = {
         "business_unit_code": "SHIP",
@@ -184,6 +184,7 @@ def recruiting_postings() -> pd.DataFrame:
             business_unit_code="STRAT",
             requisition_status="Cancelled",
             is_filled=False,
+            openings_to_fill=4,  # enough applicants that some reach the offer point
             position_open_date="2020-05-01",
             position_close_date="2020-05-20",
             days_open=19,

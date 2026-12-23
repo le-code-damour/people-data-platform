@@ -22,6 +22,10 @@ business unit, job series, level range and title), each reposted within
 ``evergreen_repost_window_days`` of the previous one's close. Candidates move
 between the role's requisitions, across its postings, keeping one stage history.
 Every other posting is a role of its own.
+
+Exempt status is derived (the source has no FLSA field): hourly pay, entry levels,
+and technician, assistant, clerical and student-trainee work below professional
+levels are non-exempt. Recruiting desks split on it.
 """
 
 from __future__ import annotations
@@ -50,10 +54,29 @@ def requisition_id(control_number: int, sequence: int) -> str:
     return f"{control_number}-{sequence:02d}"
 
 
+def is_exempt(postings: pd.DataFrame, config: GeneratorConfig) -> pd.Series:
+    """Whether each posting's job is exempt (see the module docstring)."""
+    rule = config.exempt_status
+    series = postings["job_series_code"].astype(str)
+    technician_or_clerical = series.isin(rule.technician_and_clerical_series) | series.str.endswith(
+        rule.student_trainee_series_suffix
+    )
+    non_exempt = (
+        postings["salary_type"].eq(rule.hourly_salary_type)
+        | postings["level_code"].isin(rule.non_exempt_levels)
+        | (
+            technician_or_clerical
+            & postings["level_number"].le(rule.technician_and_clerical_max_level)
+        )
+    )
+    return (~non_exempt).rename("is_exempt")
+
+
 def build_requisitions(
     rng: np.random.Generator, postings: pd.DataFrame, config: GeneratorConfig
 ) -> pd.DataFrame:
-    """One row per requisition: IDs, approved date, staging flag and whether it gets filled."""
+    """One row per requisition: IDs, approved date, staging flag, exempt status, will it fill."""
+    postings = postings.assign(is_exempt=is_exempt(postings, config).to_numpy())
     counts = postings["openings_to_fill"].to_numpy(dtype=np.int64)
     row_positions = np.repeat(np.arange(len(postings)), counts)
     requisitions = postings.iloc[row_positions][
@@ -61,6 +84,8 @@ def build_requisitions(
             "usajobs_control_number",
             "business_unit_code",
             "job_function",
+            "level_code",
+            "is_exempt",
             "posting_audience",
             "requisition_status",
             "position_open_date",

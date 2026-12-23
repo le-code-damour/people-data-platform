@@ -81,15 +81,22 @@ MAX_TOP_UP_ROUNDS = 10
 MIN_HIRE_CHANCE = 0.002
 # Dry runs used to scale the first pool so the total lands on the target.
 POOL_CALIBRATION_ROUNDS = 3
+# Passes to settle which applications arrive while a requisition is open (usually 2-4).
+MAX_APPROVAL_PASSES = 20
+# Rounds of late re-applications for roles left short by dropped applications.
+MAX_RESCUE_ROUNDS = 10
+# How far the realized pool may drift from the target before one more rescale.
+POOL_TOLERANCE = 0.01
 # Day number meaning "no cutoff".
 NO_CUTOFF = np.iinfo(np.int64).max
 
-# Segments the recruiter owns (PE7 lengthens these).
-RECRUITER_OWNED_SEGMENTS: tuple[str, ...] = (
-    "application_to_recruiter_screen",
-    "recruiter_screen_to_hiring_manager_review",
-    "interviews_to_offer",
-)
+# Rows of the stage-step matrix PE7 changes, and their config.planted_effects keys.
+PE7_STEP_ROWS: dict[int, str] = {
+    0: "application_to_recruiter_screen",
+    1: "recruiter_screen_to_hiring_manager_review",
+    3: "interview_scheduling",
+    4: "interviews_to_offer",
+}
 # Why an application moved: its requisition filled, or the role was reposted.
 MOVE_FILLED = "Requisition filled"
 MOVE_REPOSTED = "Role reposted"
@@ -170,6 +177,8 @@ class FunnelResult:
     """External requisitions left unfilled because the pool ran out (should be ~0)."""
     pool_scale: float
     """Scale applied to the first pool so the total, with top-ups, hits the target."""
+    dropped_no_open_requisition: int = 0
+    """Drawn applicants who could not apply: the role had no approved requisition open."""
 
 
 @dataclass(frozen=True)
@@ -235,146 +244,71 @@ def run_external_funnel(
     # --- scale the first pool so the total, with top-ups, averages the target ---
     target = config.applicants.mean_per_opening_company * float(postings["openings_to_fill"].sum())
     calibration_seed = int(rng.integers(2**62))
-    pool_scale = 1.0
-    for _ in range(POOL_CALIBRATION_ROUNDS):
-        trial = _build_pool(
-            np.random.default_rng(calibration_seed), postings, external_needed, config, pool_scale
-        )
-        pool_scale *= target / len(trial.posting_of)
-    pool = _build_pool(rng, postings, external_needed, config, pool_scale)
 
-    posting_of = pool.posting_of
-    role_of = role_of_posting[posting_of]
+    def calibrated_scale(pool_target: float) -> float:
+        """Scale whose dry-run pool (fixed seed) lands on ``pool_target`` applicants."""
+        scale = 1.0
+        for _ in range(POOL_CALIBRATION_ROUNDS):
+            trial = _build_pool(
+                np.random.default_rng(calibration_seed), postings, external_needed, config, scale
+            )
+            scale *= pool_target / len(trial.posting_of)
+        return scale
+
+    pool_scale = calibrated_scale(target)
+
+    # --- applications exist only while the role has an approved requisition still open ---
+    context = _RoleContext(
+        role_of_posting=role_of_posting,
+        roles=roles,
+        needed_by_role=needed_by_role,
+        internal_by_role=internal_by_role,
+        in_process_role=in_process_role,
+        in_process_posting=in_process_posting,
+        requisitions=requisitions,
+        control_numbers=control_numbers,
+        posting_close_day=postings["position_close_date"]
+        .to_numpy(dtype="datetime64[D]")
+        .astype(np.int64),
+        window_end=int(np.datetime64(config.window.end, "D").astype(np.int64)),
+    )
+    days_args = (staged_posting, pe7_posting, postings, config)
+    pool, full_days, tiebreak, withdraw_draw = _draw_pool(
+        rng, postings, external_needed, config, pool_scale, days_args
+    )
+    settled, present = _settle_with_approvals(
+        rng, pool, full_days, tiebreak, withdraw_draw, context, config
+    )
+    # Applicants who could not apply are lost: draw a larger pool so those who can still
+    # average the target (one correction, using the share that could apply).
+    could_apply = int(present.sum()) / len(pool.posting_of)
+    if abs(int(present.sum()) / target - 1.0) > POOL_TOLERANCE:
+        pool_scale = calibrated_scale(target / could_apply)
+        pool, full_days, tiebreak, withdraw_draw = _draw_pool(
+            rng, postings, external_needed, config, pool_scale, days_args
+        )
+        settled, present = _settle_with_approvals(
+            rng, pool, full_days, tiebreak, withdraw_draw, context, config
+        )
+    dropped_no_open_requisition = int((~present).sum())
+
+    present_index = np.flatnonzero(present)
+    posting_of = pool.posting_of[present_index]
     total = len(posting_of)
+    role_of = role_of_posting[posting_of]
+    days = settled.days
+    sequence = settled.sequence
+    furthest, outcome, outcome_day = settled.furthest, settled.outcome, settled.outcome_day
+    in_process, hired, hire_index = settled.in_process, settled.hired, settled.hire_index
+    slot_of, offer_slot = settled.slot_of, settled.offer_slot
+    window_end = context.window_end
     job_function = postings["job_function"].to_numpy()[posting_of]
-    first_pass = pool.stages["first_pass"].astype(np.float64)
-    reached_screen = pool.stages["reached_screen"].astype(np.bool_)
-    reached_review = pool.stages["reached_review"].astype(np.bool_)
-    reached_interview = pool.stages["reached_interview"].astype(np.bool_)
-    offer_eligible = pool.stages["offer_eligible"].astype(np.bool_)
-    accepts = pool.stages["accepts"].astype(np.bool_)
+    first_pass = pool.stages["first_pass"].astype(np.float64)[present_index]
+    offer_eligible = pool.stages["offer_eligible"].astype(np.bool_)[present_index]
     screen_pass = {
         str(function): float(first_pass[job_function == function].mean())
         for function in np.unique(job_function)
     }
-    days = _draw_stage_days(
-        rng, posting_of, pool.is_top_up, staged_posting, pe7_posting, postings, config
-    )
-
-    # --- offers per role: in order of reaching the offer point; non-eligible as a last resort ---
-    priority = np.select(
-        [offer_eligible, reached_interview, reached_review, reached_screen], [0, 1, 2, 3], 4
-    )
-    order = np.lexsort((rng.random(total), days["offer"], priority, role_of))
-    sorted_role = role_of[order]
-    sorted_accepts = accepts[order]
-    group_start = np.r_[0, np.flatnonzero(np.diff(sorted_role)) + 1]
-    group_index = np.repeat(np.arange(len(group_start)), np.diff(np.r_[group_start, total]))
-    cumulative = np.cumsum(sorted_accepts)
-    offset = np.r_[0, cumulative][group_start][group_index]
-    accepted_before = cumulative - sorted_accepts - offset  # acceptances earlier in the role
-    offered = np.zeros(total, dtype=bool)
-    offered[order] = accepted_before < needed_by_role[sorted_role]
-    hired = offered & accepts
-    hires_by_role = np.bincount(role_of[hired], minlength=roles)
-    unfilled = int(np.maximum(needed_by_role - hires_by_role, 0).sum())
-
-    # --- each hire fills the role's next requisition; no offer before it is approved ---
-    sequence = _role_sequences(requisitions, control_numbers, role_of_posting, needed_by_role)
-    hire_index = np.flatnonzero(hired)
-    hire_index = hire_index[np.lexsort((days["decision"][hire_index], role_of[hire_index]))]
-    hire_rank = _rank_within(role_of[hire_index])
-    hire_slot = sequence.start[role_of[hire_index]] + hire_rank
-    wait = np.maximum(sequence.approved_day[hire_slot] - days["offer"][hire_index], 0)
-    days["offer"][hire_index] += wait
-    days["decision"][hire_index] += wait
-    # Fill days must rise along the role's sequence.
-    decision = pd.Series(days["decision"][hire_index])
-    fill_day = decision.groupby(role_of[hire_index]).cummax().to_numpy(dtype=np.int64)
-    catch_up = fill_day - days["decision"][hire_index]
-    days["offer"][hire_index] += catch_up
-    days["decision"][hire_index] += catch_up
-    sequence.fill_day[hire_slot] = fill_day
-    slot_of = np.full(total, -1, dtype=np.int64)
-    slot_of[hire_index] = hire_slot
-
-    # Declined offers are made on the requisition current at the time, and also wait for
-    # its approval (fills are settled above, so this moves no fill).
-    declined = np.flatnonzero(offered & ~hired)
-    offer_slot = np.full(total, -1, dtype=np.int64)
-    offer_slot[hire_index] = hire_slot
-    offer_slot[declined] = _current_slot(sequence, role_of[declined], days["offer"][declined])
-    wait = np.maximum(sequence.approved_day[offer_slot[declined]] - days["offer"][declined], 0)
-    days["offer"][declined] += wait
-    days["decision"][declined] += wait
-
-    # --- where each candidate would leave on their own ---
-    furthest = np.select(
-        [offered, reached_interview, reached_review, reached_screen],
-        [STAGE_OFFER, STAGE_INTERVIEW, STAGE_HIRING_MANAGER_REVIEW, STAGE_RECRUITER_SCREEN],
-        STAGE_APPLIED,
-    ).astype(np.int64)
-    not_selected = offer_eligible & ~offered
-    exit_day = np.select(
-        [
-            offered,
-            not_selected,
-            furthest == STAGE_APPLIED,
-            furthest == STAGE_RECRUITER_SCREEN,
-            furthest == STAGE_HIRING_MANAGER_REVIEW,
-        ],
-        [days["decision"], days["offer"], days["screen"], days["review"], days["interview"]],
-        days["interviews_done"],
-    )
-
-    # --- pipeline close-out: when the role's last requisition fills, or a no-hire role closes ---
-    filled_role = (needed_by_role > 0) & (hires_by_role == needed_by_role)
-    last_fill = np.full(roles, np.iinfo(np.int64).min, dtype=np.int64)
-    np.maximum.at(last_fill, role_of[hired], days["decision"][hired])
-    role_fill_day = np.where(filled_role, last_fill, NO_CUTOFF)
-    closes_without_hire = (needed_by_role == 0) & (internal_by_role == 0) & ~in_process_role
-    first_offer_point = np.full(roles, NO_CUTOFF, dtype=np.int64)
-    np.minimum.at(first_offer_point, role_of[offer_eligible], days["offer"][offer_eligible])
-    close_day = np.where(closes_without_hire, first_offer_point, NO_CUTOFF)
-
-    application_close_out = np.minimum(role_fill_day, close_day)[role_of]
-    on_closing_role = closes_without_hire[role_of]
-    closed_out = ~offered & (
-        (exit_day > application_close_out) | (on_closing_role & offer_eligible)
-    )
-
-    # --- outcomes ---
-    exit_stage = np.minimum(furthest, STAGE_INTERVIEW)
-    withdrawal_share = np.array(
-        [config.funnel_external.withdrawal_share_by_exit_stage[s] for s in WITHDRAWAL_EXIT_STAGES]
-    )[exit_stage]
-    withdrew = rng.random(total) < withdrawal_share
-    outcome = np.where(withdrew, OUTCOME_WITHDREW, OUTCOME_REJECTED).astype(object)
-    outcome[not_selected] = OUTCOME_NOT_SELECTED
-    outcome[offered] = OUTCOME_DECLINED
-    outcome[hired] = OUTCOME_HIRED
-    outcome_day = exit_day.copy()
-
-    outcome[closed_out] = np.where(
-        on_closing_role[closed_out], OUTCOME_POSITION_CLOSED, OUTCOME_POSITION_FILLED
-    )
-    outcome_day[closed_out] = np.maximum(
-        application_close_out[closed_out], days["applied"][closed_out] + 1
-    )
-    furthest[closed_out] = np.minimum(
-        furthest[closed_out], _stage_entered_by(days, application_close_out)[closed_out]
-    )
-
-    # --- the data ends: anything decided later is still in process ---
-    window_end = int(np.datetime64(config.window.end, "D").astype(np.int64))
-    in_process = (outcome_day > window_end) | (
-        in_process_posting[posting_of] & offer_eligible & ~offered
-    )
-    outcome[in_process] = OUTCOME_IN_PROCESS
-    furthest[in_process] = np.minimum(
-        furthest[in_process],
-        _stage_entered_by(days, np.full(total, window_end, dtype=np.int64), offered)[in_process],
-    )
 
     # --- attachment on applying, and moves along the role's requisitions ---
     last_day = np.where(in_process, window_end + 1, outcome_day)
@@ -393,6 +327,7 @@ def run_external_funnel(
 
     evergreen_role_of = np.asarray(role_names, dtype=object)[role_of]
     evergreen_role_of[~is_evergreen_role[role_of]] = None
+    attributes = {key: values[present_index] for key, values in pool.attributes.items()}
     applications = pd.DataFrame(
         {
             "application_id": ids,
@@ -400,8 +335,8 @@ def run_external_funnel(
             "requisition_id": sequence.requisition_id[final][kept],
             "evergreen_role_id": evergreen_role_of[kept],
             "candidate_type": "external",
-            "source": pool.attributes["source"][kept],
-            "is_cleared": pool.attributes["is_cleared"].astype(np.bool_)[kept],
+            "source": attributes["source"][kept],
+            "is_cleared": attributes["is_cleared"].astype(np.bool_)[kept],
             "furthest_stage": np.asarray(STAGE_NAMES, dtype=object)[furthest][kept],
             "outcome": outcome[kept],
             "application_date": _dates(days["applied"])[kept],
@@ -456,8 +391,319 @@ def run_external_funnel(
         requisition_fills=requisition_fills,
         screen_pass_by_job_function=screen_pass,
         external_hires=int(hired.sum()),
-        unfilled_external_openings=unfilled,
+        unfilled_external_openings=settled.unfilled,
         pool_scale=pool_scale,
+        dropped_no_open_requisition=dropped_no_open_requisition,
+    )
+
+
+def _draw_pool(
+    rng: np.random.Generator,
+    postings: pd.DataFrame,
+    external_needed: IntArray,
+    config: GeneratorConfig,
+    pool_scale: float,
+    days_args: tuple[BoolArray, BoolArray, pd.DataFrame, GeneratorConfig],
+) -> tuple[_Pool, dict[str, IntArray], FloatArray, FloatArray]:
+    """The applicant pool, its stage days and the random draws the settling passes reuse."""
+    pool = _build_pool(rng, postings, external_needed, config, pool_scale)
+    staged_posting, pe7_posting, days_postings, days_config = days_args
+    full_days = _draw_stage_days(
+        rng,
+        pool.posting_of,
+        pool.is_top_up,
+        staged_posting,
+        pe7_posting,
+        days_postings,
+        days_config,
+    )
+    return pool, full_days, rng.random(len(pool.posting_of)), rng.random(len(pool.posting_of))
+
+
+def _settle_with_approvals(
+    rng: np.random.Generator,
+    pool: _Pool,
+    full_days: dict[str, IntArray],
+    tiebreak: FloatArray,
+    withdraw_draw: FloatArray,
+    context: _RoleContext,
+    config: GeneratorConfig,
+) -> tuple[_Settled, BoolArray]:
+    """Settle offers and fills keeping only applications made while a requisition was open.
+
+    Fills depend on who applies, so this repeats: drop applications that arrived when the
+    role had nothing open (a staged approval gap, after its last fill, or after a no-hire
+    role closed), recompute, and stop when none remain. If dropping leaves a role short,
+    some of its dropped candidates apply again while a requisition is open (late
+    applicants, like top-ups) and the passes repeat.
+    """
+    present = np.ones(len(pool.posting_of), dtype=bool)
+    for _ in range(MAX_RESCUE_ROUNDS):
+        for _ in range(MAX_APPROVAL_PASSES):
+            index = np.flatnonzero(present)
+            settled = _settle(
+                pool.posting_of[index],
+                {key: values[index] for key, values in pool.stages.items()},
+                {key: values[index].copy() for key, values in full_days.items()},
+                tiebreak[index],
+                withdraw_draw[index],
+                context,
+                config,
+            )
+            if not settled.arrived_with_nothing_open.any():
+                break
+            present[index[settled.arrived_with_nothing_open]] = False
+        else:
+            raise RuntimeError("applications still arrive with no approved requisition open")
+        if settled.unfilled == 0:
+            return settled, present
+        rescued = _reapply_for_short_roles(rng, settled, present, pool, full_days, context)
+        if not len(rescued):
+            return settled, present
+        present[rescued] = True
+    return settled, present
+
+
+def _reapply_for_short_roles(
+    rng: np.random.Generator,
+    settled: _Settled,
+    present: BoolArray,
+    pool: _Pool,
+    full_days: dict[str, IntArray],
+    context: _RoleContext,
+) -> IntArray:
+    """Dropped would-be hires on short roles apply again while a requisition is open.
+
+    Each arrives between the opening of the role's first unfilled requisition (its
+    approval, or the previous fill) and that posting's close; their stage days move with
+    them. ``full_days`` is updated in place. Returns their pool positions.
+    """
+    short = context.needed_by_role - settled.hires_by_role
+    role_of = context.role_of_posting[pool.posting_of]
+    would_hire = pool.stages["offer_eligible"].astype(np.bool_) & pool.stages["accepts"].astype(
+        np.bool_
+    )
+    sequence = settled.sequence
+    posting_index = pd.Series(
+        np.arange(len(context.control_numbers)), index=context.control_numbers.to_numpy()
+    )
+    chosen: list[int] = []
+    for role in np.flatnonzero(short > 0):
+        candidates = np.flatnonzero(~present & would_hire & (role_of == role))
+        if not len(candidates):
+            continue
+        slots = np.arange(sequence.start[role], sequence.start[role] + sequence.length[role])
+        unfilled = slots[sequence.fill_day[slots] == NO_CUTOFF]
+        if not len(unfilled):
+            continue
+        slot = int(unfilled[0])
+        previous_fill = int(sequence.fill_day[slot - 1]) if slot > sequence.start[role] else 0
+        opens = max(int(sequence.approved_day[slot]), previous_fill)
+        closes = int(context.posting_close_day[posting_index[int(sequence.control_number[slot])]])
+        closes = max(closes, opens + 1)
+        picked = candidates[: int(short[role])]
+        new_day = rng.integers(opens, closes, len(picked))
+        shift = new_day - full_days["applied"][picked]
+        for values in full_days.values():
+            values[picked] += shift
+        chosen.extend(int(i) for i in picked)
+    return np.array(chosen, dtype=np.int64)
+
+
+@dataclass(frozen=True)
+class _RoleContext:
+    """Role-level facts the settling passes share."""
+
+    role_of_posting: IntArray
+    roles: int
+    needed_by_role: IntArray
+    internal_by_role: FloatArray
+    in_process_role: BoolArray
+    in_process_posting: BoolArray
+    requisitions: pd.DataFrame
+    control_numbers: pd.Series
+    posting_close_day: IntArray
+    window_end: int
+
+
+@dataclass(frozen=True)
+class _Settled:
+    """Offers, fills and outcomes for one set of applications."""
+
+    days: dict[str, IntArray]
+    sequence: _RoleSequences
+    hired: BoolArray
+    hire_index: IntArray
+    slot_of: IntArray
+    offer_slot: IntArray
+    furthest: IntArray
+    outcome: npt.NDArray[np.object_]
+    outcome_day: IntArray
+    in_process: BoolArray
+    unfilled: int
+    hires_by_role: IntArray
+    arrived_with_nothing_open: BoolArray
+
+
+def _settle(
+    posting_of: IntArray,
+    stages: dict[str, npt.NDArray[np.generic]],
+    days: dict[str, IntArray],
+    tiebreak: FloatArray,
+    withdraw_draw: FloatArray,
+    context: _RoleContext,
+    config: GeneratorConfig,
+) -> _Settled:
+    """Offers per role, fills, close-out and outcomes (``days`` is shifted in place)."""
+    role_of = context.role_of_posting[posting_of]
+    roles, needed_by_role = context.roles, context.needed_by_role
+    total = len(posting_of)
+    reached_screen = stages["reached_screen"].astype(np.bool_)
+    reached_review = stages["reached_review"].astype(np.bool_)
+    reached_interview = stages["reached_interview"].astype(np.bool_)
+    offer_eligible = stages["offer_eligible"].astype(np.bool_)
+    accepts = stages["accepts"].astype(np.bool_)
+
+    # --- offers per role: in order of reaching the offer point; non-eligible as a last resort ---
+    priority = np.select(
+        [offer_eligible, reached_interview, reached_review, reached_screen], [0, 1, 2, 3], 4
+    )
+    order = np.lexsort((tiebreak, days["offer"], priority, role_of))
+    sorted_role = role_of[order]
+    sorted_accepts = accepts[order]
+    group_start = np.r_[0, np.flatnonzero(np.diff(sorted_role)) + 1]
+    group_index = np.repeat(np.arange(len(group_start)), np.diff(np.r_[group_start, total]))
+    cumulative = np.cumsum(sorted_accepts)
+    offset = np.r_[0, cumulative][group_start][group_index]
+    accepted_before = cumulative - sorted_accepts - offset  # acceptances earlier in the role
+    offered = np.zeros(total, dtype=bool)
+    offered[order] = accepted_before < needed_by_role[sorted_role]
+    hired = offered & accepts
+    hires_by_role = np.bincount(role_of[hired], minlength=roles)
+    unfilled = int(np.maximum(needed_by_role - hires_by_role, 0).sum())
+
+    # --- each hire fills the role's next requisition; no offer before it is approved ---
+    sequence = _role_sequences(
+        context.requisitions, context.control_numbers, context.role_of_posting, needed_by_role
+    )
+    hire_index = np.flatnonzero(hired)
+    hire_index = hire_index[np.lexsort((days["decision"][hire_index], role_of[hire_index]))]
+    hire_rank = _rank_within(role_of[hire_index])
+    hire_slot = sequence.start[role_of[hire_index]] + hire_rank
+    wait = np.maximum(sequence.approved_day[hire_slot] - days["offer"][hire_index], 0)
+    days["offer"][hire_index] += wait
+    days["decision"][hire_index] += wait
+    # Fill days must rise along the role's sequence.
+    decision = pd.Series(days["decision"][hire_index])
+    fill_day = decision.groupby(role_of[hire_index]).cummax().to_numpy(dtype=np.int64)
+    catch_up = fill_day - days["decision"][hire_index]
+    days["offer"][hire_index] += catch_up
+    days["decision"][hire_index] += catch_up
+    sequence.fill_day[hire_slot] = fill_day
+    slot_of = np.full(total, -1, dtype=np.int64)
+    slot_of[hire_index] = hire_slot
+
+    # Declined offers are made on the requisition current at the time, and also wait for
+    # its approval (fills are settled above, so this moves no fill).
+    declined = np.flatnonzero(offered & ~hired)
+    offer_slot = np.full(total, -1, dtype=np.int64)
+    offer_slot[hire_index] = hire_slot
+    offer_slot[declined] = _current_slot(sequence, role_of[declined], days["offer"][declined])
+    wait = np.maximum(sequence.approved_day[offer_slot[declined]] - days["offer"][declined], 0)
+    days["offer"][declined] += wait
+    days["decision"][declined] += wait
+
+    # --- where each candidate would leave on their own ---
+    furthest = np.select(
+        [offered, reached_interview, reached_review, reached_screen],
+        [STAGE_OFFER, STAGE_INTERVIEW, STAGE_HIRING_MANAGER_REVIEW, STAGE_RECRUITER_SCREEN],
+        STAGE_APPLIED,
+    ).astype(np.int64)
+    not_selected = offer_eligible & ~offered
+    exit_stage = np.minimum(furthest, STAGE_INTERVIEW)
+    withdrawal_share = np.array(
+        [config.funnel_external.withdrawal_share_by_exit_stage[s] for s in WITHDRAWAL_EXIT_STAGES]
+    )[exit_stage]
+    withdrew = ~offered & ~not_selected & (withdraw_draw < withdrawal_share)
+    rejected = ~offered & ~not_selected & ~withdrew
+    left_at = np.vstack(
+        [days["screen"], days["review"], days["interview"], days["interviews_done"]]
+    )
+    rejected_at = np.vstack([days[f"rejected_at_{stage}"] for stage in WITHDRAWAL_EXIT_STAGES])
+    exit_day = np.select(
+        [offered, not_selected, rejected],
+        [days["decision"], days["offer"], rejected_at[exit_stage, np.arange(total)]],
+        left_at[exit_stage, np.arange(total)],
+    )
+
+    # --- pipeline close-out: when the role's last requisition fills, or a no-hire role closes ---
+    filled_role = (needed_by_role > 0) & (hires_by_role == needed_by_role)
+    last_fill = np.full(roles, np.iinfo(np.int64).min, dtype=np.int64)
+    np.maximum.at(last_fill, role_of[hired], days["decision"][hired])
+    role_fill_day = np.where(filled_role, last_fill, NO_CUTOFF)
+    closes_without_hire = (
+        (needed_by_role == 0) & (context.internal_by_role == 0) & ~context.in_process_role
+    )
+    first_offer_point = np.full(roles, NO_CUTOFF, dtype=np.int64)
+    np.minimum.at(first_offer_point, role_of[offer_eligible], days["offer"][offer_eligible])
+    close_day = np.where(closes_without_hire, first_offer_point, NO_CUTOFF)
+
+    application_close_out = np.minimum(role_fill_day, close_day)[role_of]
+    on_closing_role = closes_without_hire[role_of]
+    closed_out = ~offered & (
+        (exit_day > application_close_out) | (on_closing_role & offer_eligible)
+    )
+
+    # --- outcomes ---
+    outcome = np.where(withdrew, OUTCOME_WITHDREW, OUTCOME_REJECTED).astype(object)
+    outcome[not_selected] = OUTCOME_NOT_SELECTED
+    outcome[offered] = OUTCOME_DECLINED
+    outcome[hired] = OUTCOME_HIRED
+    outcome_day = exit_day.copy()
+
+    outcome[closed_out] = np.where(
+        on_closing_role[closed_out], OUTCOME_POSITION_CLOSED, OUTCOME_POSITION_FILLED
+    )
+    outcome_day[closed_out] = np.maximum(
+        application_close_out[closed_out], days["applied"][closed_out] + 1
+    )
+    furthest[closed_out] = np.minimum(
+        furthest[closed_out], _stage_entered_by(days, application_close_out)[closed_out]
+    )
+
+    # --- the data ends: anything decided later is still in process ---
+    window_end = context.window_end
+    in_process = (outcome_day > window_end) | (
+        context.in_process_posting[posting_of] & offer_eligible & ~offered
+    )
+    outcome[in_process] = OUTCOME_IN_PROCESS
+    furthest[in_process] = np.minimum(
+        furthest[in_process],
+        _stage_entered_by(days, np.full(total, window_end, dtype=np.int64), offered)[in_process],
+    )
+
+    # --- applications that arrived when the role had no approved requisition open ---
+    applied = days["applied"]
+    current = _current_slot(sequence, role_of, applied)
+    nothing_open = (
+        (sequence.approved_day[current] > applied)
+        | (sequence.fill_day[current] <= applied)
+        | (applied >= close_day[role_of])
+    )
+    return _Settled(
+        days=days,
+        sequence=sequence,
+        hired=hired,
+        hire_index=hire_index,
+        slot_of=slot_of,
+        offer_slot=offer_slot,
+        furthest=furthest,
+        outcome=outcome,
+        outcome_day=outcome_day,
+        in_process=in_process,
+        unfilled=unfilled,
+        hires_by_role=hires_by_role.astype(np.int64),
+        arrived_with_nothing_open=nothing_open,
     )
 
 
@@ -807,19 +1053,30 @@ def _draw_stage_days(
     pe4_unit = postings["business_unit_code"].to_numpy()[posting_of] == (
         config.planted_effects.pe4_business_unit
     )
-    # PE7: recruiter-owned stages run longer on their postings.
-    slow = pe7_posting[posting_of]
-    for segment in RECRUITER_OWNED_SEGMENTS:
-        segments[SEGMENT_KEYS.index(segment), slow] *= config.planted_effects.pe7_stage_multiplier
     review_days = segments[2] * funnel.hiring_manager_review_share
     review_days[pe4_unit] *= config.planted_effects.pe4_multiplier
     interview_days = segments[2] * (1.0 - funnel.hiring_manager_review_share)
-    steps = np.vstack(
+    # Steps: to screen, to HM review, HM review, interview scheduling, to offer, to accepted.
+    base = np.vstack(
         [segments[0], segments[1], review_days, interview_days, segments[3], segments[4]]
     )
-    elapsed = np.cumsum(np.maximum(np.round(steps), 1.0).astype(np.int64), axis=0)
-    stage_days = applied + elapsed
-    return {
+    # PE7: prompt early tracking, slack in the middle, normal speed to offers.
+    slow = pe7_posting[posting_of]
+    multipliers = config.planted_effects.pe7_stage_multipliers
+    steps = base.copy()
+    for row, segment in PE7_STEP_ROWS.items():
+        steps[row, slow] *= multipliers[segment]
+    whole = np.maximum(np.round(steps), 1.0).astype(np.int64)
+    stage_days = applied + np.cumsum(whole, axis=0)
+    entered = np.vstack([applied, stage_days[:3]])  # stage start for each pre-offer exit point
+    # Rejections: the step ending in a rejection takes rejection_multiplier x its normal time
+    # on PE7's postings (they stay focused on the candidates heading to offers).
+    rejection_steps = base[:4].copy()
+    rejection_steps[:, slow] *= config.planted_effects.pe7_rejection_multiplier
+    rejection_days = np.where(
+        slow, entered + np.maximum(np.round(rejection_steps), 1.0).astype(np.int64), stage_days[:4]
+    )
+    days = {
         "applied": applied,
         "screen": stage_days[0],
         "review": stage_days[1],
@@ -828,3 +1085,6 @@ def _draw_stage_days(
         "offer": stage_days[4],
         "decision": stage_days[5],
     }
+    for index, stage in enumerate(WITHDRAWAL_EXIT_STAGES):
+        days[f"rejected_at_{stage}"] = rejection_days[index]
+    return days

@@ -41,6 +41,34 @@ recruiters:
   open_requisitions_per_recruiter:
     value: 14
     source: Gem 2025 Recruiting Benchmarks Report, job openings per recruiter (2024), pp. 24-25
+  # Workload (decided Dec 23): open requisitions are weighted by level; each recruiter's capacity
+  # varies in this range (weighted), and no one holds more than the ceiling at once. Teams are
+  # sized so the average stays at open_requisitions_per_recruiter. Revisit for capacity analysis.
+  level_weights: {L7: 1.25, L8: 1.25, L9: 1.75, L10: 1.75}  # judgment; other levels 1.0
+  capacity_range: [11, 17]           # judgment: weighted open requisitions per recruiter
+  max_open_requisitions: 18          # judgment: hard ceiling, requisitions at any one time
+  # Desks (decided Dec 23): a unit splits off a non-exempt desk only in years its non-exempt
+  # volume needs at least this many recruiters; otherwise exempt recruiters carry them.
+  non_exempt_desk_minimum_recruiters: 1.0
+  # Turnover: recruiters leave at exits.annual_rate (15%); replaced after 30-90 days.
+  recruiter_replacement_lag_days: [30, 90]  # judgment
+  recruiting_manager_annual_exit_rate: 0.12  # judgment (decided Dec 23)
+  # Recruiting manager vacancies last 30-90 days, longer for higher-level managers: the
+  # lag's mean by the manager's level (L6 and below / L7 / L8 and above). Unknown level: L7.
+  recruiting_manager_vacancy_days: [30, 90]  # judgment (decided Dec 23)
+  recruiting_manager_vacancy_mean_days: {L6: 45, L7: 60, L8: 75}  # judgment (decided Dec 23)
+
+# Exempt status (decided Dec 23): the data has no FLSA field, so it is derived. Non-exempt:
+# hourly pay (wage-grade trades), L1-L2, or technician, assistant, clerical and student-trainee
+# series at or below max_level. Everything else is exempt.
+exempt_status:
+  hourly_salary_type: Per Hour
+  non_exempt_levels: [L1, L2]
+  technician_and_clerical_max_level: L5
+  # OPM technician, assistant and clerical series in the company's postings (titles: >= 50%
+  # technician, assistant, clerk, secretary or aid), plus every student-trainee series (xx99).
+  technician_and_clerical_series: ["0019", "0029", "0086", "0203", "0303", "0305", "0318", "0326", "0335", "0344", "0361", "0390", "0404", "0503", "0802", "0856", "0895", "0986", "1106", "1107", "1311", "1411", "1702", "2005", "2102"]
+  student_trainee_series_suffix: "99"
 
 applicants:
   mean_per_opening_company:
@@ -345,7 +373,19 @@ planted_effects:
   # Decided Dec 23: recruiter-owned stages (application review, recruiter screen to hiring
   # manager review, interviews to offer) run 1.3x longer, and ~60% of badly recorded moves
   # are theirs. Long-tenured: they stay with the company for the whole window.
-  PE7: {description: "A few recruiters are slower and keep the ATS less clean", stage_multiplier: 1.3, share_of_badly_recorded_moves: 0.6, recruiters_by_unit: {SHIP: 2, INFO: 1, RSCH: 1}}
+  # PE7 (pattern decided Dec 23): prompt tracking early, slack in the middle, normal speed to
+  # offers, slightly slower rejections; evergreen roles steered to them (3-7 each, capped by the
+  # unit's roles). Late and incorrect ATS updates are applied by the ATS extract writer.
+  PE7:
+    description: "A few recruiters keep the ATS less clean and their candidates wait longer mid-process"
+    stage_multipliers: {application_to_recruiter_screen: 0.8, recruiter_screen_to_hiring_manager_review: 1.3, interview_scheduling: 1.3, interviews_to_offer: 1.0}
+    rejection_multiplier: 1.15
+    evergreen_roles_per_recruiter: [3, 7]
+    share_of_badly_recorded_moves: 0.6
+    recruiters_by_unit: {SHIP: 2, INFO: 1, RSCH: 1}
+    late_stage_updates: {pe7: 0.40, others: 0.10}      # middle-stage updates entered late
+    late_stage_update_days: [3, 14]
+    wrong_or_skipped_stages: {pe7: 0.10, others: 0.02}
 
 injected_issues:                     # test fixtures (spec section 7), not claims about the real world
   duplicate_candidate_profiles: 0.02
