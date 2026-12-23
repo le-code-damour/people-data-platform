@@ -84,6 +84,15 @@ def test_each_external_requisition_is_filled_once_and_after_approval(
     assert (fills["filled_date"].to_numpy() >= filled["approved_date"].to_numpy()).all()
 
     applications = funnel.applications.set_index("application_id")
+    # Every offer, accepted or not, waits for its requisition's approval.
+    offers = applications[applications["offer_date"].notna()]
+    approved = requisitions.set_index("requisition_id")["approved_date"]
+    assert offers["offer_requisition_id"].notna().all()
+    assert (
+        offers["offer_date"].to_numpy() >= approved[offers["offer_requisition_id"]].to_numpy()
+    ).all()
+    assert applications.loc[applications["offer_date"].isna(), "offer_requisition_id"].isna().all()
+
     hires = applications[applications["outcome"].eq(OUTCOME_HIRED)]
     assert set(hires.index) == set(fills["application_id"])
     assert (

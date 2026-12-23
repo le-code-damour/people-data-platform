@@ -66,6 +66,20 @@ def run_checks(
         ),
     ]
 
+    offers = applications[applications["offer_date"].notna()].merge(
+        requisitions[["requisition_id", "approved_date"]],
+        left_on="offer_requisition_id",
+        right_on="requisition_id",
+        suffixes=("", "_offer"),
+    )
+    checks.append(
+        Check(
+            "offers made before their requisition was approved",
+            int((offers["offer_date"] < offers["approved_date"]).sum()),
+            0,
+            0,
+        )
+    )
     hires = applications[applications["outcome"].eq(OUTCOME_HIRED)].merge(
         requisitions[["requisition_id", "approved_date"]], on="requisition_id"
     )

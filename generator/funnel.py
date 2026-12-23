@@ -298,6 +298,16 @@ def run_external_funnel(
     slot_of = np.full(total, -1, dtype=np.int64)
     slot_of[hire_index] = hire_slot
 
+    # Declined offers are made on the requisition current at the time, and also wait for
+    # its approval (fills are settled above, so this moves no fill).
+    declined = np.flatnonzero(offered & ~hired)
+    offer_slot = np.full(total, -1, dtype=np.int64)
+    offer_slot[hire_index] = hire_slot
+    offer_slot[declined] = _current_slot(sequence, role_of[declined], days["offer"][declined])
+    wait = np.maximum(sequence.approved_day[offer_slot[declined]] - days["offer"][declined], 0)
+    days["offer"][declined] += wait
+    days["decision"][declined] += wait
+
     # --- where each candidate would leave on their own ---
     furthest = np.select(
         [offered, reached_interview, reached_review, reached_screen],
@@ -403,6 +413,9 @@ def run_external_funnel(
             )[kept],
             "interview_date": _dates(days["interview"], furthest >= STAGE_INTERVIEW)[kept],
             "offer_date": _dates(days["offer"], furthest >= STAGE_OFFER)[kept],
+            "offer_requisition_id": _offer_requisition_ids(
+                sequence, offer_slot, furthest >= STAGE_OFFER
+            )[kept],
             "outcome_date": _dates(outcome_day, ~in_process)[kept],
             "was_offer_eligible": offer_eligible[kept],
         }
@@ -497,6 +510,29 @@ def _rank_within(groups: IntArray) -> IntArray:
     run_index = np.repeat(run_start, np.diff(np.r_[run_start, len(groups)]))
     ranks: IntArray = (np.arange(len(groups)) - run_index).astype(np.int64)
     return ranks
+
+
+def _offer_requisition_ids(
+    sequence: _RoleSequences, offer_slot: IntArray, offered: npt.NDArray[np.bool_]
+) -> npt.NDArray[np.object_]:
+    """The requisition each offer was made on; null for candidates never offered."""
+    if (offer_slot[offered] < 0).any():
+        raise ValueError("an offered candidate has no offer requisition")
+    ids: npt.NDArray[np.object_] = np.full(len(offer_slot), None, dtype=object)
+    ids[offered] = np.asarray(sequence.requisition_id, dtype=object)[offer_slot[offered]]
+    return ids
+
+
+def _current_slot(sequence: _RoleSequences, role_of: IntArray, day: IntArray) -> IntArray:
+    """The role's first requisition not yet filled on ``day`` (the last one if all are)."""
+    scale = 10**6
+    slot_role = np.repeat(np.arange(len(sequence.length)), sequence.length)
+    keys = slot_role * scale + np.minimum(sequence.fill_day, scale - 1)
+    first = sequence.start[role_of]
+    last = first + sequence.length[role_of] - 1
+    slot = np.searchsorted(keys, role_of * scale + day, side="right")
+    clipped: IntArray = np.clip(slot, first, last).astype(np.int64)
+    return clipped
 
 
 def _attachments(
