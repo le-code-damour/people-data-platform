@@ -72,12 +72,12 @@ models:
         description: Posted minimum, annualized; null for unpaid postings.
       - name: annual_maximum_salary
         data_type: numeric
-      - name: is_filled
+      - name: is_filled_status
+        description: '{{ doc("is_filled_status") }}'
         data_type: boolean
-        description: True when the posting's status is Candidate selected.
       - name: is_cancelled
         data_type: boolean
-        description: True when the posting was canceled.
+        description: True when the requisition_status is Cancelled.
       - name: is_outcome_known
         description: '{{ doc("is_outcome_known") }}'
         data_type: boolean

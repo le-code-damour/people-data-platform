@@ -166,7 +166,7 @@ erDiagram
     int64 days_open
     numeric annual_minimum_salary
     numeric annual_maximum_salary
-    boolean is_filled
+    boolean is_filled_status
     boolean is_cancelled
     boolean is_outcome_known
   }

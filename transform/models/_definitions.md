@@ -54,6 +54,13 @@ True if the requisition was filled, false if cancelled, null when the outcome is
 unknown (see is_outcome_known).
 {% enddocs %}
 
+{% docs is_filled_status %}
+True when the requisition_status is `Filled`; false otherwise, including when the
+outcome is unknown. Not the same as is_filled (null when the outcome is unknown):
+count filled requisitions with this flag, and divide by known outcomes
+(is_outcome_known) for a fill rate.
+{% enddocs %}
+
 ## Job architecture
 
 {% docs business_unit %}

@@ -28,7 +28,7 @@ select
     annual_maximum_salary,
 
     -- outcome flags, for counting filled and cancelled requisitions
-    requisition_status = 'Filled' as is_filled,
+    requisition_status = 'Filled' as is_filled_status,
     requisition_status = 'Cancelled' as is_cancelled,
     is_outcome_known,
     is_openings_imputed
