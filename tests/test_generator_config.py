@@ -108,3 +108,16 @@ def test_text_where_number_expected_is_rejected(raw_config: dict[str, Any]) -> N
     raw_config["transfers"]["annual_rate"] = "five percent"
     with pytest.raises(ConfigError, match="transfers.annual_rate: expected a number"):
         _parse(raw_config)
+
+
+def test_hiring_manager_review_pass_completes_gems_screen_to_interview() -> None:
+    funnel = load_config().funnel_external
+    assert funnel.recruiter_screen_pass * funnel.hiring_manager_review_pass == pytest.approx(
+        funnel.screen_to_interview
+    )
+
+
+def test_withdrawal_shares_need_every_exit_stage(raw_config: dict[str, Any]) -> None:
+    del raw_config["funnel_external"]["withdrawal_share_by_exit_stage"]["interview"]
+    with pytest.raises(ConfigError, match="withdrawal_share_by_exit_stage: needs exactly"):
+        _parse(raw_config)

@@ -22,6 +22,7 @@ seeds:
       - name: agency_name_source
         description: Agency name as USAJOBS gives it (documentation only).
       - name: business_unit_code
+        description: '{{ doc("business_unit") }}'
         data_tests:
           - unique
           - not_null
@@ -106,13 +107,15 @@ seeds:
           - unique
           - not_null
       - name: requisition_status
+        description: '{{ doc("requisition_status") }}'
         data_tests:
           - not_null
       - name: is_outcome_known
+        description: '{{ doc("is_outcome_known") }}'
         data_tests:
           - not_null
       - name: is_filled
-        description: True if filled, false if cancelled, null if unknown.
+        description: '{{ doc("is_filled_known_outcome") }}'
 
   - name: map_state_region
     description: >
@@ -153,6 +156,7 @@ seeds:
       - name: occupational_group_code
         description: OPM occupational group (e.g., 0800 Engineering and Architecture).
       - name: job_function
+        description: '{{ doc("job_function") }}'
         data_tests:
           - not_null
           - accepted_values:
@@ -172,6 +176,7 @@ seeds:
                   - Legal
                   - Facilities & Trades
       - name: job_family
+        description: '{{ doc("job_family") }}'
         data_tests:
           - not_null
       - name: is_trades
@@ -232,6 +237,7 @@ seeds:
           - unique
           - not_null
       - name: level_code
+        description: '{{ doc("level_code") }}'
         data_tests:
           - not_null
       - name: level_number

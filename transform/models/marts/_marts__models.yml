@@ -18,6 +18,7 @@ models:
                 to: ref('dim_requisition')
                 field: requisition_id
       - name: business_unit_code
+        description: '{{ doc("business_unit") }}'
         data_type: string
         data_tests:
           - not_null
@@ -34,6 +35,7 @@ models:
                 to: ref('dim_job_series')
                 field: job_series_code
       - name: level_code
+        description: '{{ doc("level_code") }}'
         data_type: string
         data_tests:
           - not_null
@@ -60,8 +62,8 @@ models:
       - name: close_date
         data_type: date
       - name: openings_to_fill
+        description: '{{ doc("openings_to_fill") }}'
         data_type: int64
-        description: Posted openings, a Few/Many estimate, or 1 when blank (see dim_requisition.openings_source).
       - name: days_open
         data_type: int64
         description: Days from open date to close date.
@@ -77,8 +79,8 @@ models:
         data_type: boolean
         description: True when the posting was canceled.
       - name: is_outcome_known
+        description: '{{ doc("is_outcome_known") }}'
         data_type: boolean
-        description: False for postings still under review or closed without a recorded selection.
 
   - name: dim_requisition
     description: >
@@ -90,11 +92,12 @@ models:
         data_type: int64
         data_tests: [unique, not_null]
       - name: posting_audience
+        description: '{{ doc("posting_audience") }}'
         data_type: string
-        description: Open or Restricted. Restricted does not mean internal.
       - name: clearance_level_name
         data_type: string
       - name: requisition_status
+        description: '{{ doc("requisition_status") }}'
         data_type: string
       - name: is_grade_corrected
         description: >
@@ -102,9 +105,7 @@ models:
           contradicted the posted pay).
         data_tests: [not_null]
       - name: openings_source
-        description: >
-          Where the fact's openings_to_fill came from: posted, estimated (Few/Many)
-          or defaulted (blank, set to 1).
+        description: '{{ doc("openings_source") }}'
         data_tests:
           - accepted_values:
               arguments:
@@ -114,6 +115,7 @@ models:
     description: The company's four business units.
     columns:
       - name: business_unit_code
+        description: '{{ doc("business_unit") }}'
         data_type: string
         data_tests: [unique, not_null]
       - name: business_unit_name
@@ -126,14 +128,17 @@ models:
         data_type: string
         data_tests: [unique, not_null]
       - name: job_family
+        description: '{{ doc("job_family") }}'
         data_type: string
       - name: job_function
+        description: '{{ doc("job_function") }}'
         data_type: string
 
   - name: dim_level
     description: Company levels L1-L10 with the GS-equivalent grades each covers.
     columns:
       - name: level_code
+        description: '{{ doc("level_code") }}'
         data_type: string
         data_tests: [unique, not_null]
       - name: level_number

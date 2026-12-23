@@ -14,12 +14,13 @@ models:
       - name: business_unit_name
         data_tests: [not_null]
       - name: job_function
-        description: From the primary (first listed) job series.
+        description: '{{ doc("job_function") }}'
         data_tests: [not_null]
       - name: job_family
+        description: '{{ doc("job_family") }}'
         data_tests: [not_null]
       - name: level_code
-        description: Entry level (L1-L10) from the posting's lowest grade.
+        description: '{{ doc("level_code") }}'
         data_tests: [not_null]
       - name: level_max_code
         description: Level of the posting's highest grade (same as level_code for single-grade postings).
@@ -41,7 +42,7 @@ models:
           (placeholders such as $1, or hourly rates entered as annual); pay is set to null.
         data_tests: [not_null]
       - name: posting_audience
-        description: Open ("The public" listed) or Restricted (everything else). Restricted does not mean internal.
+        description: '{{ doc("posting_audience") }}'
         data_tests:
           - not_null
           - accepted_values:
@@ -50,12 +51,10 @@ models:
       - name: clearance_level_name
         data_tests: [not_null]
       - name: openings_to_fill
-        description: Posted number, Few/Many estimate, or 1 when blank (see openings_source).
+        description: '{{ doc("openings_to_fill") }}'
         data_tests: [not_null]
       - name: openings_source
-        description: >
-          Where openings_to_fill came from: posted (a number on the posting), estimated
-          ("Few" or "Many" converted with map_openings_text) or defaulted (blank, set to 1).
+        description: '{{ doc("openings_source") }}'
         data_tests:
           - not_null
           - accepted_values:
@@ -67,6 +66,7 @@ models:
           not flagged; use openings_source = 'posted' for counts taken from the posting.
         data_tests: [not_null]
       - name: requisition_status
+        description: '{{ doc("requisition_status") }}'
         data_tests: [not_null]
       - name: primary_region
         data_tests:

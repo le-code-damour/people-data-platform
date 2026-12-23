@@ -36,6 +36,13 @@ JOB_FUNCTIONS: tuple[str, ...] = (
 LEVEL_CODES: tuple[str, ...] = tuple(f"L{number}" for number in range(1, 11))
 POSTING_AUDIENCES: tuple[str, ...] = ("Open", "Restricted")
 CLEARANCE_PROCESSES: tuple[str, ...] = ("Secret", "Top Secret")
+# Stages a candidate can leave before an offer (withdrawal shares are set per stage).
+WITHDRAWAL_EXIT_STAGES: tuple[str, ...] = (
+    "application_review",
+    "recruiter_screen",
+    "hiring_manager_review",
+    "interview",
+)
 SHARE_TOLERANCE = 1e-6
 
 
@@ -149,7 +156,9 @@ def _require_keys(
         raise ConfigError(f"{path}: unknown keys {unknown}")
 
 
-def _subset_of(values: Mapping[str, Any] | tuple[str, ...], allowed: tuple[str, ...], path: str) -> None:
+def _subset_of(
+    values: Mapping[str, Any] | tuple[str, ...], allowed: tuple[str, ...], path: str
+) -> None:
     unknown = sorted(set(values) - set(allowed))
     if unknown:
         raise ConfigError(f"{path}: unknown keys {unknown}")
@@ -228,11 +237,14 @@ class FunnelExternal:
     offer_accept_by_job_function: dict[str, float]
     cleared_first_screen_multiplier: float
     recruiter_screen_pass: float
-    hiring_manager_review_pass: float
-    withdrawal_share_of_stage_exits: float
+    withdrawal_share_by_exit_stage: dict[str, float]
     arrival_beta_b: float
     hiring_manager_review_share: float
-    screen_pool_slack: float
+
+    @property
+    def hiring_manager_review_pass(self) -> float:
+        """Derived so the two stages together pass Gem's screen_to_interview."""
+        return self.screen_to_interview / self.recruiter_screen_pass
 
     def offer_accept(self, job_function: str) -> float:
         return self.offer_accept_by_job_function.get(job_function, self.offer_accept_default)
@@ -506,10 +518,14 @@ def _parse_applicants(raw: Mapping[str, Any]) -> Applicants:
 
     return Applicants(
         mean_per_opening_company=_positive(
-            _section(section, "mean_per_opening_company", path), "value", f"{path}mean_per_opening_company."
+            _section(section, "mean_per_opening_company", path),
+            "value",
+            f"{path}mean_per_opening_company.",
         ),
         open_to_restricted_ratio=_positive(
-            _section(section, "open_to_restricted_ratio", path), "value", f"{path}open_to_restricted_ratio."
+            _section(section, "open_to_restricted_ratio", path),
+            "value",
+            f"{path}open_to_restricted_ratio.",
         ),
         hire_rate_by_job_function=hire_rates,
         lognormal_sigma=_positive(section, "lognormal_sigma", path),
@@ -529,7 +545,9 @@ def _parse_internal(raw: Mapping[str, Any]) -> InternalCandidates:
             "Restricted": _probability(share, "restricted", f"{path}share_of_hires."),
             "Open": _probability(share, "open", f"{path}share_of_hires."),
         },
-        hiring_manager_review_pass=_probability(rates, "hiring_manager_review", f"{path}pass_rates."),
+        hiring_manager_review_pass=_probability(
+            rates, "hiring_manager_review", f"{path}pass_rates."
+        ),
         interview_to_offer=_probability(rates, "interview_to_offer", f"{path}pass_rates."),
         offer_accept=_probability(rates, "offer_accept", f"{path}pass_rates."),
     )
@@ -538,18 +556,25 @@ def _parse_internal(raw: Mapping[str, Any]) -> InternalCandidates:
 def _parse_funnel(raw: Mapping[str, Any]) -> FunnelExternal:
     path = "funnel_external."
     section = _section(raw, "funnel_external", "")
-    split = _probability(section, "recruiter_screen_pass", path) * _probability(
-        section, "hiring_manager_review_pass", path
-    )
-    if not math.isclose(split, _probability(section, "screen_to_interview", path), abs_tol=1e-9):
+    screen_to_interview = _probability(section, "screen_to_interview", path)
+    recruiter_screen_pass = _probability(section, "recruiter_screen_pass", path)
+    if recruiter_screen_pass < screen_to_interview:
         raise ConfigError(
-            f"{path}: recruiter_screen_pass x hiring_manager_review_pass must equal "
-            "screen_to_interview"
+            f"{path}recruiter_screen_pass: must be at least screen_to_interview, "
+            "since hiring manager review passes screen_to_interview / recruiter_screen_pass"
+        )
+    withdrawal = _numbers_by_key(
+        section, "withdrawal_share_by_exit_stage", path, probabilities=True
+    )
+    if set(withdrawal) != set(WITHDRAWAL_EXIT_STAGES):
+        raise ConfigError(
+            f"{path}withdrawal_share_by_exit_stage: needs exactly "
+            f"{', '.join(WITHDRAWAL_EXIT_STAGES)}"
         )
     by_function = _numbers_by_key(section, "offer_accept_by_job_function", path, probabilities=True)
     _subset_of(by_function, JOB_FUNCTIONS, f"{path}offer_accept_by_job_function")
     return FunnelExternal(
-        screen_to_interview=_probability(section, "screen_to_interview", path),
+        screen_to_interview=screen_to_interview,
         interview_to_offer=_probability(section, "interview_to_offer", path),
         offer_accept_default=_probability(section, "offer_accept_default", path),
         offer_accept_by_job_function=by_function,
@@ -558,14 +583,10 @@ def _parse_funnel(raw: Mapping[str, Any]) -> FunnelExternal:
             "value",
             f"{path}cleared_first_screen_multiplier.",
         ),
-        recruiter_screen_pass=_probability(section, "recruiter_screen_pass", path),
-        hiring_manager_review_pass=_probability(section, "hiring_manager_review_pass", path),
-        withdrawal_share_of_stage_exits=_probability(
-            section, "withdrawal_share_of_stage_exits", path
-        ),
+        recruiter_screen_pass=recruiter_screen_pass,
+        withdrawal_share_by_exit_stage=withdrawal,
         arrival_beta_b=_positive(section, "arrival_beta_b", path),
         hiring_manager_review_share=_probability(section, "hiring_manager_review_share", path),
-        screen_pool_slack=_positive(section, "screen_pool_slack", path),
     )
 
 
@@ -610,7 +631,9 @@ def _parse_clearance(raw: Mapping[str, Any]) -> Clearance:
     _require_keys(path_section, CLEARANCE_PROCESSES, f"{path}external_hire_path")
     hire_paths: dict[str, dict[str, float]] = {}
     for process in CLEARANCE_PROCESSES:
-        shares = _numbers_by_key(path_section, process, f"{path}external_hire_path.", probabilities=True)
+        shares = _numbers_by_key(
+            path_section, process, f"{path}external_hire_path.", probabilities=True
+        )
         _require_keys(
             shares,
             ("already_cleared", "interim", "full_investigation"),
@@ -681,19 +704,29 @@ def _parse_exits(raw: Mapping[str, Any], config_dir: Path) -> Exits:
     _require_keys(split, ("voluntary", "involuntary", "other"), f"{path}split")
     _require_sum_to_one(split, f"{path}split")
     tenure = _numbers_by_key(section, "tenure_multiplier", path)
-    _require_keys(tenure, ("months_0_2", "months_3_11", "years_1_4", "years_5_plus"), f"{path}tenure_multiplier")
+    _require_keys(
+        tenure,
+        ("months_0_2", "months_3_11", "years_1_4", "years_5_plus"),
+        f"{path}tenure_multiplier",
+    )
     other_by_age = _numbers_by_key(section, "other_by_age", path)
-    _require_keys(other_by_age, ("under_55", "55_to_61", "62_to_66", "67_plus"), f"{path}other_by_age")
+    _require_keys(
+        other_by_age, ("under_55", "55_to_61", "62_to_66", "67_plus"), f"{path}other_by_age"
+    )
     series_path = config_dir / _text(section, "voluntary_shape_series", path)
     if not series_path.is_file():
         raise ConfigError(f"{path}voluntary_shape_series: file not found: {series_path}")
     return Exits(
-        annual_rate=_probability(_section(section, "annual_rate", path), "value", f"{path}annual_rate."),
+        annual_rate=_probability(
+            _section(section, "annual_rate", path), "value", f"{path}annual_rate."
+        ),
         split=split,
         voluntary_shape_series=series_path,
         tenure_multiplier=tenure,
         recent_promotion_multiplier=_positive(section, "recent_promotion_multiplier", path),
-        junior_levels_voluntary_multiplier=_positive(section, "junior_levels_voluntary_multiplier", path),
+        junior_levels_voluntary_multiplier=_positive(
+            section, "junior_levels_voluntary_multiplier", path
+        ),
         senior_levels_involuntary_multiplier=_positive(
             section, "senior_levels_involuntary_multiplier", path
         ),
@@ -749,7 +782,9 @@ def _parse_demographics(raw: Mapping[str, Any]) -> Demographics:
     group_by_function_raw = _section(section, "occupation_group_by_job_function", path)
     _require_keys(group_by_function_raw, JOB_FUNCTIONS, f"{path}occupation_group_by_job_function")
     group_by_function = {
-        str(function): _text(group_by_function_raw, function, f"{path}occupation_group_by_job_function.")
+        str(function): _text(
+            group_by_function_raw, function, f"{path}occupation_group_by_job_function."
+        )
         for function in group_by_function_raw
     }
 
@@ -773,9 +808,12 @@ def _parse_demographics(raw: Mapping[str, Any]) -> Demographics:
             or len(counts) != len(age_bands)
             or not all(isinstance(count, (int, float)) and count >= 0 for count in counts)
         ):
-            raise ConfigError(f"{path}age_counts.{name}: expected {len(age_bands)} non-negative counts")
+            raise ConfigError(
+                f"{path}age_counts.{name}: expected {len(age_bands)} non-negative counts"
+            )
         percentages = {
-            key: _number(entry, key, group_path) for key in ("women", "white", "black", "asian", "hispanic")
+            key: _number(entry, key, group_path)
+            for key in ("women", "white", "black", "asian", "hispanic")
         }
         if not all(0 <= value <= 100 for value in percentages.values()):
             raise ConfigError(f"{group_path}: percentages must be between 0 and 100")
@@ -785,7 +823,9 @@ def _parse_demographics(raw: Mapping[str, Any]) -> Demographics:
 
     unmapped = sorted(set(group_by_function.values()) - set(groups))
     if unmapped:
-        raise ConfigError(f"{path}occupation_group_by_job_function: groups without CPS data {unmapped}")
+        raise ConfigError(
+            f"{path}occupation_group_by_job_function: groups without CPS data {unmapped}"
+        )
 
     minimum_ages_raw = _section(section, "minimum_age_by_level", path)
     _require_keys(minimum_ages_raw, LEVEL_CODES, f"{path}minimum_age_by_level")
@@ -816,20 +856,28 @@ def _parse_work_arrangement(raw: Mapping[str, Any]) -> WorkArrangement:
     _require_keys(groups_raw, ("office", "technical", "field"), f"{path}by_job_function_group")
     shares_by_group: dict[str, dict[str, float]] = {}
     for group in groups_raw:
-        shares = _numbers_by_key(groups_raw, group, f"{path}by_job_function_group.", probabilities=True)
-        _require_keys(shares, ("remote", "hybrid", "onsite"), f"{path}by_job_function_group.{group}")
+        shares = _numbers_by_key(
+            groups_raw, group, f"{path}by_job_function_group.", probabilities=True
+        )
+        _require_keys(
+            shares, ("remote", "hybrid", "onsite"), f"{path}by_job_function_group.{group}"
+        )
         _require_sum_to_one(shares, f"{path}by_job_function_group.{group}")
         shares_by_group[str(group)] = shares
     field = _text_list(section, "field_functions", path)
     technical = _text_list(section, "technical_functions", path)
     _subset_of(field + technical, JOB_FUNCTIONS, f"{path}field/technical_functions")
-    return WorkArrangement(shares_by_group=shares_by_group, field_functions=field, technical_functions=technical)
+    return WorkArrangement(
+        shares_by_group=shares_by_group, field_functions=field, technical_functions=technical
+    )
 
 
 def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
     path = "planted_effects."
     section = _section(raw, "planted_effects", "")
-    effects = {name: _section(section, name, path) for name in ("PE1", "PE2", "PE3", "PE4", "PE5", "PE6")}
+    effects = {
+        name: _section(section, name, path) for name in ("PE1", "PE2", "PE3", "PE4", "PE5", "PE6")
+    }
     pe1_years = _range(effects["PE1"], "years", f"{path}PE1.")
     pe1_function = _text(effects["PE1"], "job_function", f"{path}PE1.")
     if pe1_function not in JOB_FUNCTIONS:
@@ -854,7 +902,9 @@ def _parse_planted_effects(raw: Mapping[str, Any]) -> PlantedEffects:
         pe5_business_unit=pe5_unit,
         pe6_multiplier=_positive(effects["PE6"], "multiplier", f"{path}PE6."),
         pe6_manager_count=_integer(effects["PE6"], "manager_count", f"{path}PE6."),
-        descriptions={name: _text(effect, "description", f"{path}{name}.") for name, effect in effects.items()},
+        descriptions={
+            name: _text(effect, "description", f"{path}{name}.") for name, effect in effects.items()
+        },
     )
 
 
@@ -864,11 +914,17 @@ def _parse_injected_issues(raw: Mapping[str, Any]) -> InjectedIssues:
     return InjectedIssues(
         duplicate_candidate_profiles=_probability(section, "duplicate_candidate_profiles", path),
         backdated_status_changes=_probability(section, "backdated_status_changes", path),
-        out_of_order_or_skipped_stages=_probability(section, "out_of_order_or_skipped_stages", path),
+        out_of_order_or_skipped_stages=_probability(
+            section, "out_of_order_or_skipped_stages", path
+        ),
         missing_candidate_source=_probability(section, "missing_candidate_source", path),
         ats_stage_rename_date=_date(section, "ats_stage_rename_date", path),
-        requisitions_closed_and_reopened=_probability(section, "requisitions_closed_and_reopened", path),
-        late_or_future_dated_terminations=_probability(section, "late_or_future_dated_terminations", path),
+        requisitions_closed_and_reopened=_probability(
+            section, "requisitions_closed_and_reopened", path
+        ),
+        late_or_future_dated_terminations=_probability(
+            section, "late_or_future_dated_terminations", path
+        ),
         moved_to_later_requisition=_probability(section, "moved_to_later_requisition", path),
     )
 
@@ -895,7 +951,9 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
         ),
         exits=_parse_exits(raw, config_dir),
         promotions=_parse_promotions(raw),
-        transfer_annual_rate=_probability(_section(raw, "transfers", ""), "annual_rate", "transfers."),
+        transfer_annual_rate=_probability(
+            _section(raw, "transfers", ""), "annual_rate", "transfers."
+        ),
         pay=_parse_pay(raw),
         rehires=Rehires(
             share_of_external_hires=_probability(rehires, "share_of_external_hires", "rehires."),
