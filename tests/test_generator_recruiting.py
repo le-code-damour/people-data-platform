@@ -70,6 +70,8 @@ def test_fill_decisions_follow_real_status(config: GeneratorConfig) -> None:
     by_requisition = openings.groupby("usajobs_control_number")["will_fill"]
     assert by_requisition.all()[1]
     assert not by_requisition.any()[2] and not by_requisition.any()[3]
+    in_process = openings.groupby("usajobs_control_number")["is_in_process_at_end"]
+    assert in_process.all()[3] and not in_process.any()[2]
     assert by_requisition.mean()[4] == pytest.approx(0.5, abs=0.03)
     assert not openings.loc["5-01", "will_fill"]
     assert openings.loc["5-01", "is_in_process_at_end"]

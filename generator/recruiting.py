@@ -5,7 +5,9 @@ its own approved date and its own time-to-fill clock. Whether an opening is
 meant to be filled comes from the posting's real status:
 
 - Filled: every opening is filled.
-- Cancelled, Open: none are.
+- Cancelled: none are.
+- Open (still accepting applications when the data was pulled): none are yet;
+  they stay in process when the data ends.
 - Under review / Closed (outcome unknown): each opening fills with
   ``unknown_outcome_fill_probability``, except on postings opened on or after
   ``in_process_after``, which stay in process when the data ends.
@@ -23,7 +25,8 @@ import pandas as pd
 from generator.config import GeneratorConfig
 
 STATUS_FILLED = "Filled"
-STATUSES_NEVER_FILLED = ("Cancelled", "Open")
+STATUS_OPEN = "Open"
+STATUSES_NEVER_FILLED = ("Cancelled", STATUS_OPEN)
 
 
 def opening_id(control_number: int, sequence: int) -> str:
@@ -89,5 +92,7 @@ def build_openings(
     in_process = openings["position_open_date"] >= pd.Timestamp(config.window.in_process_after)
     fills_by_chance = rng.random(len(openings)) < config.requisitions.unknown_outcome_fill_probability
     openings["will_fill"] = status.eq(STATUS_FILLED) | (unknown & ~in_process & fills_by_chance)
-    openings["is_in_process_at_end"] = unknown & in_process
+    # Postings still accepting applications when the data was pulled are in process too.
+    still_open = status.eq(STATUS_OPEN)
+    openings["is_in_process_at_end"] = (unknown & in_process) | still_open
     return openings.drop(columns=["openings_to_fill"])
