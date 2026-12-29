@@ -14,6 +14,7 @@ from generator.offers import (
     PATH_FULL,
     PATH_INTERIM,
     PATH_NONE,
+    PATH_UPGRADE,
     STATUS_PENDING,
     STATUS_STARTED,
     STATUS_WITHDREW,
@@ -156,7 +157,11 @@ def test_a_posted_range_that_misses_the_band_bounds_the_offer(
 
 
 def _hires_inputs(
-    count: int, clearance: list[str | None], cleared: np.ndarray, accepted: str = "2020-03-02"
+    count: int,
+    clearance: list[str | None],
+    cleared: np.ndarray,
+    accepted: str = "2020-03-02",
+    holds_secret_only: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     offers = pd.DataFrame(
         {
@@ -168,7 +173,8 @@ def _hires_inputs(
             "offered_annual_salary": 90_000.0,
         }
     )
-    offered = pd.DataFrame({"is_cleared": cleared})
+    secret_only = np.zeros(count, dtype=bool) if holds_secret_only is None else holds_secret_only
+    offered = pd.DataFrame({"is_cleared": cleared, "holds_secret_only": secret_only})
     posting = pd.DataFrame({"clearance_process": pd.Series(clearance, dtype=object)})
     return offers, offered, posting
 
@@ -177,12 +183,20 @@ def test_clearance_path_follows_the_cleared_flag_and_sets_the_wait(config: Gener
     count = 60_000
     process: list[str | None] = ["Secret", "Top Secret", None] * (count // 3)
     cleared = (np.arange(count) // 3) % 2 == 0
-    hires = _start_hires(np.random.default_rng(4), *_hires_inputs(count, process, cleared), config)
+    # Secret holders: every fourth uncleared Top Secret applicant.
+    secret_only = (np.arange(count) % 3 == 1) & ~cleared & ((np.arange(count) // 6) % 4 == 0)
+    hires = _start_hires(
+        np.random.default_rng(4),
+        *_hires_inputs(count, process, cleared, holds_secret_only=secret_only),
+        config,
+    )
     path = hires["clearance_path"]
     needs = hires["clearance_process"].notna()
     assert path[~needs].eq(PATH_NONE).all()
     assert path[needs & cleared].eq(PATH_ALREADY_CLEARED).all()
-    assert path[needs & ~cleared].isin([PATH_INTERIM, PATH_FULL]).all()
+    # Secret holders on Top Secret roles start on an interim Top Secret.
+    assert path[secret_only].eq(PATH_UPGRADE).all()
+    assert path[needs & ~cleared & ~secret_only].isin([PATH_INTERIM, PATH_FULL]).all()
     assert (
         hires.loc[path.isin([PATH_NONE, PATH_ALREADY_CLEARED]), "clearance_wait_days"].eq(0).all()
     )
@@ -194,14 +208,19 @@ def test_clearance_path_follows_the_cleared_flag_and_sets_the_wait(config: Gener
 
     settings = config.clearance
     for name, shares in settings.external_hire_path.items():
-        waiting = hires[hires["clearance_process"].eq(name) & ~cleared]
+        waiting = hires[hires["clearance_process"].eq(name) & ~cleared & ~secret_only]
         expected = shares["interim"] / (shares["interim"] + shares["full_investigation"])
         assert waiting["clearance_path"].eq(PATH_INTERIM).mean() == pytest.approx(
             expected, abs=0.02
         )
         full = waiting[waiting["clearance_path"].eq(PATH_FULL)]["clearance_wait_days"]
-        assert full.mean() == pytest.approx(settings.full_investigation_mean_days[name], rel=0.04)
-    interim = hires.loc[path.eq(PATH_INTERIM), "clearance_wait_days"]
+        # Accepted in 2020: that year's fastest-90% figure scaled to all cases.
+        expected_mean = (
+            settings.full_investigation_fastest_90_days[name][2020]
+            * (settings.all_cases_scale[name])
+        )
+        assert full.mean() == pytest.approx(expected_mean, rel=0.04)
+    interim = hires.loc[path.isin([PATH_INTERIM, PATH_UPGRADE]), "clearance_wait_days"]
     low, high = settings.interim_wait_days
     assert interim.between(low, high).all()
 
@@ -236,3 +255,24 @@ def test_start_dates_and_status(config: GeneratorConfig) -> None:
     assert (
         (planned[pending] > window_end) | (hires.loc[pending, "withdrawal_date"] > window_end)
     ).all()
+
+
+def test_full_investigation_waits_follow_the_year_of_acceptance(config: GeneratorConfig) -> None:
+    count = 20_000
+    settings = config.clearance
+    for year in (2018, 2022):
+        offers, offered, posting = _hires_inputs(
+            count, ["Top Secret"] * count, np.zeros(count, dtype=bool), f"{year}-05-01"
+        )
+        hires = _start_hires(np.random.default_rng(year), offers, offered, posting, config)
+        full = hires.loc[hires["clearance_path"].eq(PATH_FULL), "clearance_wait_days"]
+        expected = settings.full_investigation_mean_days("Top Secret", year)
+        assert full.mean() == pytest.approx(expected, rel=0.04)
+    # The 2018 backlog: far longer than 2022.
+    assert settings.full_investigation_mean_days("Top Secret", 2018) > 3 * (
+        settings.full_investigation_mean_days("Top Secret", 2022)
+    )
+    # Years outside the table use the nearest year.
+    assert settings.full_investigation_mean_days("Secret", 2030) == pytest.approx(
+        settings.full_investigation_mean_days("Secret", 2026)
+    )

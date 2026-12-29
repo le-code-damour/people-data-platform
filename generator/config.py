@@ -314,11 +314,19 @@ class Clearance:
     external_hire_path: dict[str, dict[str, float]]
     """Process -> path (already_cleared, interim, full_investigation) -> share of external hires."""
     interim_wait_days: tuple[float, float]
-    full_investigation_mean_days: dict[str, float]
+    secret_holders_among_uncleared_top_secret_applicants: float
+    full_investigation_fastest_90_days: dict[str, dict[int, float]]
+    all_cases_scale: dict[str, float]
     full_investigation_sigma: float
     withdraw_during_full_investigation: float
     process_by_clearance: dict[str, str | None]
     """Posted clearance name -> process, or None when no clearance is needed."""
+
+    def full_investigation_mean_days(self, process: str, year: int) -> float:
+        """Mean full investigation wait (all cases) for an acceptance in ``year``."""
+        by_year = self.full_investigation_fastest_90_days[process]
+        nearest = min(by_year, key=lambda known: (abs(known - year), known))
+        return by_year[nearest] * self.all_cases_scale[process]
 
 
 @dataclass(frozen=True)
@@ -777,8 +785,20 @@ def _parse_clearance(raw: Mapping[str, Any]) -> Clearance:
         _require_sum_to_one(shares, f"{path}external_hire_path.{process}")
         hire_paths[process] = shares
 
-    full_days = _numbers_by_key(section, "full_investigation_mean_days", path)
-    _require_keys(full_days, CLEARANCE_PROCESSES, f"{path}full_investigation_mean_days")
+    fastest_section = _section(section, "full_investigation_fastest_90_days", path)
+    _require_keys(fastest_section, CLEARANCE_PROCESSES, f"{path}full_investigation_fastest_90_days")
+    fastest: dict[str, dict[int, float]] = {}
+    for process in CLEARANCE_PROCESSES:
+        by_year = _numbers_by_key(
+            fastest_section, process, f"{path}full_investigation_fastest_90_days."
+        )
+        if not by_year or any(value <= 0 for value in by_year.values()):
+            raise ConfigError(
+                f"{path}full_investigation_fastest_90_days.{process}: positive days by year"
+            )
+        fastest[process] = {int(year): value for year, value in by_year.items()}
+    scale = _numbers_by_key(section, "all_cases_scale", path)
+    _require_keys(scale, CLEARANCE_PROCESSES, f"{path}all_cases_scale")
 
     process_section = _section(section, "process_by_clearance", path)
     process_by_clearance: dict[str, str | None] = {}
@@ -798,7 +818,11 @@ def _parse_clearance(raw: Mapping[str, Any]) -> Clearance:
         applicants_already_cleared=already_cleared,
         external_hire_path=hire_paths,
         interim_wait_days=_range(section, "interim_wait_days", path),
-        full_investigation_mean_days=full_days,
+        secret_holders_among_uncleared_top_secret_applicants=_probability(
+            section, "secret_holders_among_uncleared_top_secret_applicants", path
+        ),
+        full_investigation_fastest_90_days=fastest,
+        all_cases_scale=scale,
         full_investigation_sigma=_positive(section, "full_investigation_sigma", path),
         withdraw_during_full_investigation=_probability(
             section, "withdraw_during_full_investigation", path

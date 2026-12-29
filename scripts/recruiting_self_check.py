@@ -404,26 +404,46 @@ def _offer_checks(
     clearance = config.clearance
     for name, shares in clearance.external_hire_path.items():
         waiting = hires[
-            hires["clearance_process"].eq(name) & hires["clearance_path"].ne("already_cleared")
+            hires["clearance_process"].eq(name)
+            & hires["clearance_path"].isin(["interim", "full_investigation"])
         ]
         expected = shares["interim"] / (shares["interim"] + shares["full_investigation"])
         checks.append(
             Check(
-                f"{name} hires not yet cleared: interim share",
+                f"{name} hires not cleared (no Secret held): interim share",
                 float(waiting["clearance_path"].eq("interim").mean()),
                 expected,
                 0.02,
             )
         )
         full = waiting[waiting["clearance_path"].eq("full_investigation")]
+        expected_days = [
+            clearance.full_investigation_mean_days(name, int(year))
+            for year in full["accepted_date"].dt.year
+        ]
         checks.append(
             Check(
-                f"{name} full investigation wait, mean days (5%)",
-                float(full["clearance_wait_days"].mean()),
-                clearance.full_investigation_mean_days[name],
-                0.05 * clearance.full_investigation_mean_days[name],
+                f"{name} full investigation wait / that year's mean",
+                float(full["clearance_wait_days"].mean() / np.mean(expected_days)),
+                1.0,
+                0.05,
             )
         )
+    applications = result.funnel.applications
+    top_secret = (
+        applications["usajobs_control_number"]
+        .map(postings.set_index("usajobs_control_number")["clearance_process"])
+        .eq("Top Secret")
+    )
+    uncleared = applications[top_secret & ~applications["is_cleared"]]
+    checks.append(
+        Check(
+            "Top Secret applicants without one who hold a Secret",
+            float(uncleared["holds_secret_only"].mean()),
+            clearance.secret_holders_among_uncleared_top_secret_applicants,
+            0.01,
+        )
+    )
     full = hires[hires["clearance_path"].eq("full_investigation")]
     checks.append(
         Check(

@@ -341,6 +341,7 @@ def run_external_funnel(
             "candidate_type": "external",
             "source": attributes["source"][kept],
             "is_cleared": attributes["is_cleared"].astype(np.bool_)[kept],
+            "holds_secret_only": attributes["holds_secret_only"].astype(np.bool_)[kept],
             "furthest_stage": np.asarray(STAGE_NAMES, dtype=object)[furthest][kept],
             "outcome": outcome[kept],
             "application_date": _dates(days["applied"])[kept],
@@ -998,6 +999,15 @@ def _draw_attributes(
             cleared_share[(clearance_process == process) & (audience == audience_name)] = share
     needs_clearance = pd.notna(clearance_process)
     is_cleared = np.where(needs_clearance, rng.random(total) < cleared_share, True)
+    # Top Secret roles: some applicants without a Top Secret hold a Secret (an upgrade).
+    holds_secret_only = (
+        (clearance_process == "Top Secret")
+        & ~is_cleared
+        & (
+            rng.random(total)
+            < config.clearance.secret_holders_among_uncleared_top_secret_applicants
+        )
+    )
 
     multiplier = np.ones(total)
     for source_name, value in config.applicants.first_screen_multiplier_by_source.items():
@@ -1014,6 +1024,7 @@ def _draw_attributes(
     return {
         "source": source,
         "is_cleared": is_cleared,
+        "holds_secret_only": holds_secret_only,
         "multiplier": multiplier,
         "accept_probability": np.minimum(accept_probability, 1.0),
     }

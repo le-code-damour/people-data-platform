@@ -208,7 +208,7 @@ stage_days:
     external: [14, 28]
 
 clearance:
-  source: DCSA industry processing times, fastest 90% of cases, Q1 FY2026 (presented to NISPPAC; reported by ClearanceJobs, Mar 19, 2026)
+  source: DCSA DoD/industry processing times by quarter, 2017-2026 (NISPPAC presentations, reported by ClearanceJobs and GovExec; GAO-26-107100 on FY2020-2024 understatement)
   applicants_already_cleared:        # judgment; averages 50% Secret / 40% Top Secret
     Secret: {Restricted: 0.55, Open: 0.30}
     Top Secret: {Restricted: 0.45, Open: 0.20}
@@ -219,12 +219,23 @@ clearance:
   external_hire_path:
     Secret: {already_cleared: 0.65, interim: 0.30, full_investigation: 0.05}
     Top Secret: {already_cleared: 0.50, interim: 0.20, full_investigation: 0.30}
-  interim_wait_days: [14, 42]        # judgment (2-6 weeks)
-  full_investigation_mean_days:
-    Secret: 156
-    Top Secret: 227
-  # Spread of the full investigation wait: lognormal around the mean (Chris, Dec 29). The
-  # means are today's DCSA figures; 2017-2019 ran far longer (backlog).
+  # Applicants to Top Secret roles who lack a Top Secret but hold a Secret (judgment, Chris,
+  # Dec 29; no published share). As hires they start on an interim Top Secret after the
+  # interim wait; the full investigation finishes in the background. The rest split interim
+  # vs. full investigation as above.
+  secret_holders_among_uncleared_top_secret_applicants: 0.40
+  # Interim determinations: DCSA goal 5-7 business days, 8 reported Jan 2022; High Risk
+  # preliminary determinations 23 days FY2026 Q2 (Chris, Dec 29: 7-28 days).
+  interim_wait_days: [7, 28]
+  # Full investigation, end to end, by year of acceptance: the mean of each calendar year's
+  # reported DCSA "fastest 90%" industry figures (Calibration notes, Dec 29), scaled to all
+  # cases by the one quarter with both measures (Q1 vs. Q3 FY2026: Secret 197/156, Top
+  # Secret 243/227; Chris, Dec 29). Years outside the table use the nearest year.
+  full_investigation_fastest_90_days:
+    Secret: {2017: 288, 2018: 221, 2019: 208, 2020: 104, 2021: 122, 2022: 95, 2023: 101, 2024: 138, 2025: 138, 2026: 156}
+    Top Secret: {2017: 523, 2018: 534, 2019: 373, 2020: 208, 2021: 170, 2022: 121, 2023: 154, 2024: 246, 2025: 243, 2026: 227}
+  all_cases_scale: {Secret: 1.26, Top Secret: 1.07}
+  # Spread of the full investigation wait: lognormal around the mean (Chris, Dec 29).
   full_investigation_sigma: 0.35
   withdraw_during_full_investigation: 0.10   # judgment
   # Which hiring path each posted clearance follows (TS/SCI follows Top Secret).

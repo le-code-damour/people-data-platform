@@ -11,9 +11,11 @@ Every application the funnel took to an offer gets one offer:
   with no pay uses the band alone. Hourly postings record an hourly rate as well.
 - **Response:** accepted (hired), declined, or none yet when the data ends.
 
-Each accepted offer is a hire. Its clearance path follows the applicant's cleared flag:
-no clearance needed, already cleared, or (the rest, split in ``external_hire_path``'s
-ratio) an interim clearance or a full investigation. The start date is acceptance +
+Each accepted offer is a hire. Its clearance path follows the applicant's flags: no
+clearance needed, already cleared, an interim Top Secret for Secret holders on Top Secret
+roles (the full investigation finishes in the background), or (the rest, split in
+``external_hire_path``'s ratio) an interim clearance or a full investigation, whose mean
+wait depends on the year of acceptance. The start date is acceptance +
 clearance wait + notice period, moved to the next ``start_weekday``. Some hires waiting
 for a full investigation withdraw before starting. Starts after the data ends are
 "Pending start".
@@ -42,6 +44,7 @@ PAY_PER_HOUR = "Per Hour"
 PATH_NONE = "none"
 PATH_ALREADY_CLEARED = "already_cleared"
 PATH_INTERIM = "interim"
+PATH_UPGRADE = "interim_upgrade"  # holds a Secret; starts on an interim Top Secret
 PATH_FULL = "full_investigation"
 
 STATUS_STARTED = "Started"
@@ -197,18 +200,25 @@ def _start_hires(
         waiting = shares["interim"] + shares["full_investigation"]
         interim_share[process == name] = shares["interim"] / waiting
     goes_interim = rng.random(count) < interim_share
+    upgrade = offered["holds_secret_only"].to_numpy(dtype=bool)
     path = np.select(
-        [~needs, cleared, goes_interim], [PATH_NONE, PATH_ALREADY_CLEARED, PATH_INTERIM], PATH_FULL
+        [~needs, cleared, upgrade, goes_interim],
+        [PATH_NONE, PATH_ALREADY_CLEARED, PATH_UPGRADE, PATH_INTERIM],
+        PATH_FULL,
     ).astype(object)
 
     wait = np.zeros(count, dtype=np.int64)
     low, high = clearance.interim_wait_days
-    interim = path == PATH_INTERIM
+    interim = (path == PATH_INTERIM) | (path == PATH_UPGRADE)
     wait[interim] = rng.integers(int(low), int(high) + 1, int(interim.sum()))
     full = path == PATH_FULL
     sigma = clearance.full_investigation_sigma
+    accepted_years = offers["response_date"].dt.year.to_numpy()
     means = np.array(
-        [clearance.full_investigation_mean_days.get(str(p), np.nan) for p in process[full]]
+        [
+            clearance.full_investigation_mean_days(str(p), int(year))
+            for p, year in zip(process[full], accepted_years[full], strict=True)
+        ]
     )
     # Lognormal with the configured mean: mu = ln(mean) - sigma^2 / 2.
     wait[full] = np.maximum(np.round(rng.lognormal(np.log(means) - sigma**2 / 2, sigma)), 1).astype(
