@@ -30,6 +30,7 @@ which knows who is employed at the time.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -87,6 +88,8 @@ MAX_APPROVAL_PASSES = 20
 MAX_RESCUE_ROUNDS = 10
 # How far the realized pool may drift from the target before one more rescale.
 POOL_TOLERANCE = 0.01
+# Redraws of the pool, each scaled by the realized shortfall, to land on the target.
+MAX_POOL_CORRECTIONS = 3
 # Day number meaning "no cutoff".
 NO_CUTOFF = np.iinfo(np.int64).max
 
@@ -280,10 +283,11 @@ def run_external_funnel(
         rng, pool, full_days, tiebreak, withdraw_draw, context, config
     )
     # Applicants who could not apply are lost: draw a larger pool so those who can still
-    # average the target (one correction, using the share that could apply).
-    could_apply = int(present.sum()) / len(pool.posting_of)
-    if abs(int(present.sum()) / target - 1.0) > POOL_TOLERANCE:
-        pool_scale = calibrated_scale(target / could_apply)
+    # average the target (corrections scale by the realized shortfall).
+    for _ in range(MAX_POOL_CORRECTIONS):
+        if abs(int(present.sum()) / target - 1.0) <= POOL_TOLERANCE:
+            break
+        pool_scale *= target / max(int(present.sum()), 1)
         pool, full_days, tiebreak, withdraw_draw = _draw_pool(
             rng, postings, external_needed, config, pool_scale, days_args
         )
@@ -370,7 +374,7 @@ def run_external_funnel(
             "application_id": id_of[move_application],
             "from_requisition_id": sequence.requisition_id[move_from],
             "to_requisition_id": sequence.requisition_id[move_from + 1],
-            "move_date": _dates(sequence.fill_day[move_from]),
+            "move_date": _dates(_move_days(sequence)[move_from]),
             "reason": np.where(from_posting == to_posting, MOVE_FILLED, MOVE_REPOSTED),
             "is_evergreen_role": is_evergreen_role[role_of[move_application]],
         }
@@ -582,37 +586,6 @@ def _settle(
     hires_by_role = np.bincount(role_of[hired], minlength=roles)
     unfilled = int(np.maximum(needed_by_role - hires_by_role, 0).sum())
 
-    # --- each hire fills the role's next requisition; no offer before it is approved ---
-    sequence = _role_sequences(
-        context.requisitions, context.control_numbers, context.role_of_posting, needed_by_role
-    )
-    hire_index = np.flatnonzero(hired)
-    hire_index = hire_index[np.lexsort((days["decision"][hire_index], role_of[hire_index]))]
-    hire_rank = _rank_within(role_of[hire_index])
-    hire_slot = sequence.start[role_of[hire_index]] + hire_rank
-    wait = np.maximum(sequence.approved_day[hire_slot] - days["offer"][hire_index], 0)
-    days["offer"][hire_index] += wait
-    days["decision"][hire_index] += wait
-    # Fill days must rise along the role's sequence.
-    decision = pd.Series(days["decision"][hire_index])
-    fill_day = decision.groupby(role_of[hire_index]).cummax().to_numpy(dtype=np.int64)
-    catch_up = fill_day - days["decision"][hire_index]
-    days["offer"][hire_index] += catch_up
-    days["decision"][hire_index] += catch_up
-    sequence.fill_day[hire_slot] = fill_day
-    slot_of = np.full(total, -1, dtype=np.int64)
-    slot_of[hire_index] = hire_slot
-
-    # Declined offers are made on the requisition current at the time, and also wait for
-    # its approval (fills are settled above, so this moves no fill).
-    declined = np.flatnonzero(offered & ~hired)
-    offer_slot = np.full(total, -1, dtype=np.int64)
-    offer_slot[hire_index] = hire_slot
-    offer_slot[declined] = _current_slot(sequence, role_of[declined], days["offer"][declined])
-    wait = np.maximum(sequence.approved_day[offer_slot[declined]] - days["offer"][declined], 0)
-    days["offer"][declined] += wait
-    days["decision"][declined] += wait
-
     # --- where each candidate would leave on their own ---
     furthest = np.select(
         [offered, reached_interview, reached_review, reached_screen],
@@ -626,15 +599,52 @@ def _settle(
     )[exit_stage]
     withdrew = ~offered & ~not_selected & (withdraw_draw < withdrawal_share)
     rejected = ~offered & ~not_selected & ~withdrew
-    left_at = np.vstack(
-        [days["screen"], days["review"], days["interview"], days["interviews_done"]]
+
+    def exit_days(index: IntArray) -> IntArray:
+        """The day each of these candidates leaves on their own, from the current ``days``."""
+        stage = exit_stage[index]
+        left_at = np.vstack(
+            [
+                days["screen"][index],
+                days["review"][index],
+                days["interview"][index],
+                days["interviews_done"][index],
+            ]
+        )
+        rejected_at = np.vstack(
+            [days[f"rejected_at_{name}"][index] for name in WITHDRAWAL_EXIT_STAGES]
+        )
+        columns = np.arange(len(index))
+        chosen: IntArray = np.select(
+            [offered[index], not_selected[index], rejected[index]],
+            [days["decision"][index], days["offer"][index], rejected_at[stage, columns]],
+            left_at[stage, columns],
+        ).astype(np.int64)
+        return chosen
+
+    # --- each hire fills the role's next requisition; no offer before it is approved, and
+    # candidates wait on hold while the next requisition awaits approval ---
+    sequence = _role_sequences(
+        context.requisitions, context.control_numbers, context.role_of_posting, needed_by_role
     )
-    rejected_at = np.vstack([days[f"rejected_at_{stage}"] for stage in WITHDRAWAL_EXIT_STAGES])
-    exit_day = np.select(
-        [offered, not_selected, rejected],
-        [days["decision"], days["offer"], rejected_at[exit_stage, np.arange(total)]],
-        left_at[exit_stage, np.arange(total)],
-    )
+    hire_index = np.flatnonzero(hired)
+    hire_index = hire_index[np.lexsort((days["decision"][hire_index], role_of[hire_index]))]
+    hire_rank = _rank_within(role_of[hire_index])
+    hire_slot = sequence.start[role_of[hire_index]] + hire_rank
+    slot_of = np.full(total, -1, dtype=np.int64)
+    slot_of[hire_index] = hire_slot
+    _fill_with_holds(days, sequence, role_of, hire_index, hire_rank, hire_slot, exit_days)
+
+    # Declined offers are made on the requisition current at the time, and also wait for
+    # its approval (fills are settled above, so this moves no fill).
+    declined = np.flatnonzero(offered & ~hired)
+    offer_slot = np.full(total, -1, dtype=np.int64)
+    offer_slot[hire_index] = hire_slot
+    offer_slot[declined] = _current_slot(sequence, role_of[declined], days["offer"][declined])
+    wait = np.maximum(sequence.approved_day[offer_slot[declined]] - days["offer"][declined], 0)
+    days["offer"][declined] += wait
+    days["decision"][declined] += wait
+    exit_day = exit_days(np.arange(total, dtype=np.int64))
 
     # --- pipeline close-out: when the role's last requisition fills, or a no-hire role closes ---
     filled_role = (needed_by_role > 0) & (hires_by_role == needed_by_role)
@@ -758,6 +768,72 @@ def _rank_within(groups: IntArray) -> IntArray:
     return ranks
 
 
+def _fill_with_holds(
+    days: dict[str, IntArray],
+    sequence: _RoleSequences,
+    role_of: IntArray,
+    hire_index: IntArray,
+    hire_rank: IntArray,
+    hire_slot: IntArray,
+    exit_days: Callable[[IntArray], IntArray],
+) -> None:
+    """Fill each role's requisitions in order, holding candidates through approval gaps.
+
+    The k-th hire of a role fills its k-th requisition: the offer waits for that
+    requisition's approval and fill days rise along the sequence. When a requisition
+    fills before the next one is approved, everyone still in process on the role is on
+    hold until that approval: their stage clock pauses, so every later stage day (and
+    their exit) moves by the gap. ``days`` and ``sequence.fill_day`` are set in place.
+    """
+    if not len(hire_index):
+        return
+    by_role = np.argsort(role_of, kind="stable")
+    sorted_roles = role_of[by_role]
+    role_ids = np.arange(len(sequence.length))
+    member_start = np.searchsorted(sorted_roles, role_ids, side="left")
+    member_end = np.searchsorted(sorted_roles, role_ids, side="right")
+    fills_slot = np.full(len(role_of), np.iinfo(np.int64).max, dtype=np.int64)
+    fills_slot[hire_index] = hire_rank
+    for rank in range(int(hire_rank.max()) + 1):
+        at_rank = hire_rank == rank
+        hires, slots = hire_index[at_rank], hire_slot[at_rank]
+        wait = np.maximum(sequence.approved_day[slots] - days["offer"][hires], 0)
+        if rank > 0:
+            wait = np.maximum(wait, sequence.fill_day[slots - 1] - days["decision"][hires])
+        days["offer"][hires] += wait
+        days["decision"][hires] += wait
+        sequence.fill_day[slots] = days["decision"][hires]
+        roles = role_of[hires]
+        has_next = rank + 1 < sequence.length[roles]
+        next_slot = np.where(has_next, slots + 1, slots)
+        gap = np.where(has_next, sequence.approved_day[next_slot] - sequence.fill_day[slots], 0)
+        for role, slot, hold in zip(roles[gap > 0], slots[gap > 0], gap[gap > 0], strict=True):
+            members = by_role[member_start[role] : member_end[role]]
+            filled = int(sequence.fill_day[slot])
+            waiting = members[
+                (days["applied"][members] < filled)
+                & (fills_slot[members] > rank)
+                & (exit_days(members) > filled)
+            ]
+            for values in days.values():
+                later = values[waiting] > filled
+                values[waiting[later]] += int(hold)
+
+
+def _move_days(sequence: _RoleSequences) -> IntArray:
+    """The day candidates move off each requisition: its fill, or the next one's approval
+    when that comes later (they wait on hold in between). NO_CUTOFF while unfilled."""
+    slot_role = np.repeat(np.arange(len(sequence.length)), sequence.length)
+    has_next = np.r_[slot_role[1:] == slot_role[:-1], False]
+    next_approved = np.r_[sequence.approved_day[1:], NO_CUTOFF]
+    move: IntArray = np.where(
+        has_next & (sequence.fill_day != NO_CUTOFF),
+        np.maximum(sequence.fill_day, next_approved),
+        sequence.fill_day,
+    ).astype(np.int64)
+    return move
+
+
 def _offer_requisition_ids(
     sequence: _RoleSequences, offer_slot: IntArray, offered: npt.NDArray[np.bool_]
 ) -> npt.NDArray[np.object_]:
@@ -792,17 +868,22 @@ def _attachments(
 
     A candidate attaches to the role's first requisition not yet filled when they apply
     (the last one if all are filled) and moves to the next each time their current one
-    fills before they leave. A hire ends on the requisition they fill.
+    fills before they leave: on the fill day, or on the next requisition's approval if
+    that comes later (they stay on the filled one, on hold, until then). A hire ends on
+    the requisition they fill.
     """
     scale = 10**6
     fill = np.minimum(sequence.fill_day, scale - 1)
     slot_role = np.repeat(np.arange(len(sequence.length)), sequence.length)
     keys = slot_role * scale + fill
+    move_keys = slot_role * scale + np.minimum(_move_days(sequence), scale - 1)
     first = sequence.start[role_of]
     last = first + sequence.length[role_of] - 1
     attached = np.searchsorted(keys, role_of * scale + applied_day, side="right")
     attached = np.clip(attached, first, last)
-    final = np.searchsorted(keys, role_of * scale + np.minimum(last_day, scale - 1), side="left")
+    final = np.searchsorted(
+        move_keys, role_of * scale + np.minimum(last_day, scale - 1), side="left"
+    )
     final = np.clip(final, attached, last)
     hired = slot_of_hire >= 0
     final[hired] = slot_of_hire[hired]

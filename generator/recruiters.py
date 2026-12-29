@@ -40,6 +40,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from generator.config import GeneratorConfig
+from generator.turnover import exit_chance_between
 
 IntArray = npt.NDArray[np.int64]
 
@@ -309,7 +310,7 @@ def _staff_unit(
             earliest = max(recruiter.start + 1, year_start)
             if earliest >= year_end:
                 continue
-            if rng.random() < _chance_within(annual_rate, earliest, year_end):
+            if rng.random() < exit_chance_between(annual_rate, earliest, year_end):
                 leave_day = int(rng.integers(earliest, year_end + 1))
                 recruiter.end = leave_day
                 recruiter.end_reason = END_LEFT
@@ -317,12 +318,6 @@ def _staff_unit(
                 if leave_day + lag <= window_end:
                     team.append(new_recruiter(leave_day + lag, recruiter.desk_on(leave_day)))
     return team
-
-
-def _chance_within(annual_rate: float, first_day: int, last_day: int) -> float:
-    """Chance of leaving between two days of one year, at an annual rate (part years scale)."""
-    exposure = (last_day - first_day + 1) / 365.25
-    return float(1.0 - (1.0 - annual_rate) ** exposure)
 
 
 def _set_desks(
@@ -370,7 +365,7 @@ def _staff_managers(
             earliest = max(manager.start + 1, year_start)
             if earliest > year_end:
                 continue
-            chance = _chance_within(
+            chance = exit_chance_between(
                 settings.recruiting_manager_annual_exit_rate, earliest, year_end
             )
             if rng.random() < chance:

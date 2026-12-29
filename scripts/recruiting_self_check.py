@@ -21,8 +21,10 @@ from generator.funnel import (
     STAGE_NAMES,
 )
 from generator.inputs import load_inputs
+from generator.pay import build_pay_bands
 from generator.recruiters import ROLE_RECRUITER, expected_open_days
 from generator.simulate_recruiting import RecruitingResult, simulate_recruiting
+from generator.workforce import build_starting_workforce
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,19 @@ def run_checks(
     )
     hires = applications[applications["outcome"].eq(OUTCOME_HIRED)].merge(
         requisitions[["requisition_id", "approved_date"]], on="requisition_id"
+    )
+    approved = requisitions.set_index("requisition_id")["approved_date"]
+    checks.append(
+        Check(
+            "moves onto a requisition before it was approved",
+            int(
+                (
+                    moves["move_date"].to_numpy() < approved[moves["to_requisition_id"]].to_numpy()
+                ).sum()
+            ),
+            0,
+            0,
+        )
     )
     checks.append(
         Check(
@@ -363,8 +378,14 @@ def _open_by_recruiter_day(result: RecruitingResult, config: GeneratorConfig) ->
 
 def main() -> None:
     config = load_config()
-    postings = load_inputs(config).requisitions
-    result = simulate_recruiting(np.random.default_rng(config.random_seed), postings, config)
+    inputs = load_inputs(config)
+    postings = inputs.requisitions
+    rng = np.random.default_rng(config.random_seed)
+    # The starting workforce supplies the recruiting team's worker IDs and levels.
+    workers = build_starting_workforce(
+        rng, config, postings, inputs.locations, build_pay_bands(postings)
+    ).workers
+    result = simulate_recruiting(rng, postings, config, workers)
     checks = run_checks(result, postings, config)
     applications = result.funnel.applications
     print(
@@ -386,6 +407,20 @@ def main() -> None:
         f"recruiter-days above the soft ceiling of {ceiling}: {(open_days > ceiling).mean():.3f}"
         f"; above {ceiling + 4}: {(open_days > ceiling + 4).mean():.3f}"
         f"; most at once: {int(open_days.max())}"
+    )
+    held = result.moves.merge(
+        result.funnel.requisition_fills, left_on="from_requisition_id", right_on="requisition_id"
+    )
+    hold_days = (held["move_date"] - held["filled_date"]).dt.days
+    print(
+        f"moves after a hold for the next approval: {int((hold_days > 0).sum()):,}"
+        f" (median hold {hold_days[hold_days > 0].median():.0f} days)"
+    )
+    managers = result.recruiters.recruiters
+    managers = managers[managers["role"].eq("Recruiting manager")]
+    print(
+        "recruiting managers by level:",
+        managers["level_code"].fillna("unknown").value_counts().to_dict(),
     )
     for check in checks:
         print(check.line())

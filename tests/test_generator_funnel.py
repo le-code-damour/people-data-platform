@@ -281,3 +281,28 @@ def test_candidates_apply_only_while_an_approved_requisition_is_open(
     )
     approved = requisitions.set_index("requisition_id")["approved_date"]
     assert (approved[start].to_numpy() <= attached["application_date"].to_numpy()).all()
+
+
+def test_candidates_wait_on_hold_until_the_next_requisition_is_approved(
+    result: RecruitingResult,
+) -> None:
+    moves = result.moves
+    approved = result.requisitions.set_index("requisition_id")["approved_date"]
+    # Nobody moves onto a requisition before it is approved.
+    assert (moves["move_date"].to_numpy() >= approved[moves["to_requisition_id"]].to_numpy()).all()
+    filled = result.funnel.requisition_fills.set_index("requisition_id")["filled_date"]
+    moves = moves.assign(from_filled=moves["from_requisition_id"].map(filled))
+    assert (moves["move_date"] >= moves["from_filled"]).all()
+    held = moves[moves["move_date"] > moves["from_filled"]]
+    assert len(held) > 0  # the fixture's evergreen role fills before its next approval
+    # On hold the stage clock is paused: no stage or outcome falls inside the hold.
+    stages = held.merge(result.funnel.applications, on="application_id")
+    for column in (
+        "recruiter_screen_date",
+        "hiring_manager_review_date",
+        "interview_date",
+        "offer_date",
+        "outcome_date",
+    ):
+        inside = (stages[column] > stages["from_filled"]) & (stages[column] < stages["move_date"])
+        assert not inside.any(), column
