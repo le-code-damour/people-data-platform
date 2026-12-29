@@ -43,6 +43,7 @@ from generator.config import GeneratorConfig
 from generator.turnover import exit_chance_between
 
 IntArray = npt.NDArray[np.int64]
+ObjectArray = npt.NDArray[np.object_]
 
 ROLE_RECRUITER = "Recruiter"
 ROLE_RECRUITING_MANAGER = "Recruiting manager"
@@ -413,7 +414,8 @@ def plan_recruiters(
         staff.append(manager)
         staff.extend(_staff_unit(rng, str(unit), needs, pe7_count, config, numbers))
     if workers is not None:
-        _link_starting_staff(rng, staff, workers, window_start)
+        floors = recruiting_manager_level_floors(requisitions, config)
+        _link_starting_staff(rng, staff, workers, window_start, floors)
     for manager in first_managers:
         staff.extend(_staff_managers(rng, manager, config, numbers)[1:])
 
@@ -465,28 +467,72 @@ def _to_dates(days: list[int | None]) -> pd.Series:
     return pd.Series(np.where(values == np.iinfo(np.int64).min, np.datetime64("NaT", "ns"), dates))
 
 
+def _level_number(level_code: str) -> int:
+    return int(level_code[1:])
+
+
+def recruiting_manager_level_floors(
+    requisitions: pd.DataFrame, config: GeneratorConfig
+) -> dict[str, int]:
+    """Lowest recruiting manager level per unit: a percentile of its openings' levels."""
+    percentile = config.recruiters.recruiting_manager_level_floor_percentile
+    levels = requisitions.assign(number=requisitions["level_code"].str[1:].astype(int))
+    return {
+        str(unit): int(np.percentile(group["number"], percentile, method="inverted_cdf"))
+        for unit, group in levels.groupby("business_unit_code")
+    }
+
+
 def _link_starting_staff(
-    rng: np.random.Generator, staff: list[_Recruiter], workers: pd.DataFrame, window_start: int
+    rng: np.random.Generator,
+    staff: list[_Recruiter],
+    workers: pd.DataFrame,
+    window_start: int,
+    level_floors: dict[str, int],
 ) -> None:
-    """Give the team on the start date worker IDs and levels from the unit's People staff."""
+    """Give the team on the start date worker IDs and levels from the unit's People staff.
+
+    Recruiting managers come from the unit's People-function managers at or above the
+    unit's level floor. A unit with none gets no worker record, and a level drawn from
+    the People-function managers company-wide at or above its floor (the highest level
+    there is, if none reach it).
+    """
     people = workers[workers["job_function"].eq("People")]
-    level_of = (
-        people.set_index("worker_id")["level_code"] if "level_code" in people else pd.Series()
-    )
+    managers = people[people["is_people_manager"]]
+    company_levels = managers["level_code"].dropna().astype(str).to_numpy(dtype=object)
     for unit in sorted({r.unit for r in staff}):
+        floor = level_floors[unit]
         in_unit = people[people["business_unit_code"].eq(unit)]
+        unit_managers = in_unit[in_unit["is_people_manager"]]
+        eligible = unit_managers[
+            unit_managers["level_code"].map(_level_number, na_action="ignore") >= floor
+        ]
         for role, pool in (
-            (ROLE_RECRUITING_MANAGER, in_unit[in_unit["is_people_manager"]]),
+            (ROLE_RECRUITING_MANAGER, eligible),
             (ROLE_RECRUITER, in_unit[~in_unit["is_people_manager"]]),
         ):
             starting = [
                 r for r in staff if r.unit == unit and r.role == role and r.start == window_start
             ]
-            chosen = rng.permutation(pool["worker_id"].to_numpy())[: len(starting)]
-            for recruiter, worker in zip(starting, chosen, strict=False):
-                recruiter.worker_id = str(worker)
-                if worker in level_of.index:
-                    recruiter.level_code = str(level_of[worker])
+            order = rng.permutation(len(pool))
+            chosen = pool.iloc[order[: len(starting)]]
+            for recruiter, (_, worker) in zip(starting, chosen.iterrows(), strict=False):
+                recruiter.worker_id = str(worker["worker_id"])
+                recruiter.level_code = str(worker["level_code"])
+            if role == ROLE_RECRUITING_MANAGER:
+                for recruiter in starting[len(chosen) :]:
+                    recruiter.level_code = _draw_company_level(rng, company_levels, floor)
+
+
+def _draw_company_level(rng: np.random.Generator, levels: ObjectArray, floor: int) -> str | None:
+    """A level from the company's People-function managers at or above ``floor``."""
+    if not len(levels):
+        return None
+    numbers = np.array([_level_number(level) for level in levels])
+    at_or_above = levels[numbers >= floor]
+    if not len(at_or_above):
+        at_or_above = levels[numbers == numbers.max()]
+    return str(at_or_above[int(rng.integers(len(at_or_above)))])
 
 
 def _pe7_evergreen_roles(

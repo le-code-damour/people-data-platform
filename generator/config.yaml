@@ -57,6 +57,11 @@ recruiters:
   # lag's mean by the manager's level (L6 and below / L7 / L8 and above). Unknown level: L7.
   recruiting_manager_vacancy_days: [30, 90]  # judgment (decided Dec 23)
   recruiting_manager_vacancy_mean_days: {L6: 45, L7: 60, L8: 75}  # judgment (decided Dec 23)
+  # A recruiting manager's level is at least this percentile of the levels of the unit's
+  # openings (Chris, Dec 29: L8 in Ship Systems, Information Systems and Strategic Programs,
+  # L6 in Research). Picked from the unit's People-function managers at or above it; with
+  # none, the level is drawn from those managers company-wide.
+  recruiting_manager_level_floor_percentile: 75  # judgment (decided Dec 29)
 
 # Exempt status (decided Dec 23): the data has no FLSA field, so it is derived. Non-exempt:
 # hourly pay (wage-grade trades), L1-L2, or technician, assistant, clerical and student-trainee

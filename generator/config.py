@@ -230,9 +230,13 @@ class Recruiters:
     recruiting_manager_annual_exit_rate: float
     recruiting_manager_vacancy_days: tuple[int, int]
     recruiting_manager_vacancy_mean_days: dict[str, float]
+    recruiting_manager_level_floor_percentile: float
 
     def vacancy_mean_days(self, level_code: str | None) -> float:
-        """Mean vacancy for a recruiting manager at this level (unknown level: L7's)."""
+        """Mean vacancy for a recruiting manager at this level.
+
+        Unknown level (only when no starting workforce is given, as in unit tests): L7's.
+        """
         number = int(level_code[1:]) if level_code else 7
         band = "L6" if number <= 6 else ("L7" if number == 7 else "L8")
         return self.recruiting_manager_vacancy_mean_days[band]
@@ -574,6 +578,9 @@ def _parse_recruiters(raw: Mapping[str, Any]) -> Recruiters:
             f"{path}recruiting_manager_vacancy_mean_days: means must be inside the range"
         )
     lag = _range(section, "recruiter_replacement_lag_days", path)
+    floor_percentile = _number(section, "recruiting_manager_level_floor_percentile", path)
+    if not 0 <= floor_percentile <= 100:
+        raise ConfigError(f"{path}recruiting_manager_level_floor_percentile: must be 0-100")
     return Recruiters(
         open_requisitions_per_recruiter=target,
         level_weights={level: weights.get(level, 1.0) for level in LEVEL_CODES},
@@ -588,6 +595,7 @@ def _parse_recruiters(raw: Mapping[str, Any]) -> Recruiters:
         ),
         recruiting_manager_vacancy_days=(int(vacancy[0]), int(vacancy[1])),
         recruiting_manager_vacancy_mean_days=vacancy_means,
+        recruiting_manager_level_floor_percentile=floor_percentile,
     )
 
 

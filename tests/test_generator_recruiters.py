@@ -22,6 +22,7 @@ from generator.recruiters import (
     expected_open_days,
     plan_recruiters,
     recruiters_needed,
+    recruiting_manager_level_floors,
 )
 from generator.simulate_recruiting import flag_badly_recorded_moves
 
@@ -326,26 +327,44 @@ def test_starting_team_takes_worker_ids_from_the_units_people_function(
     config: GeneratorConfig,
 ) -> None:
     requisitions = _requisitions({"SHIP": 400, "INFO": 50, "RSCH": 50, "STRAT": 50}, year_count=2)
+    floors = recruiting_manager_level_floors(requisitions, config)
+    assert set(floors.values()) == {8}  # levels run L3-L9 evenly: the 75th percentile is L8
+    # People managers: SHIP has some at or above its floor, INFO only one below it, RSCH
+    # one at it, STRAT none. Every unit has People staff to be recruiters.
+    manager_levels = {"SHIP": ["L6", "L8", "L9"], "INFO": ["L6"], "RSCH": ["L8"], "STRAT": []}
+    rows = []
+    for unit in UNITS:
+        rows += [(unit, "People", True, level) for level in manager_levels[unit]]
+        rows += [(unit, "People", False, "L4")] * 40 + [(unit, "Finance", True, "L9")] * 3
     workers = pd.DataFrame(
-        {
-            "worker_id": [f"W{n:06d}" for n in range(1, 201)],
-            "business_unit_code": [UNITS[n % 4] for n in range(200)],
-            "job_function": ["People" if (n // 4) % 2 == 0 else "Finance" for n in range(200)],
-            "is_people_manager": [(n // 4) % 10 == 0 for n in range(200)],
-        }
-    )
+        rows, columns=["business_unit_code", "job_function", "is_people_manager", "level_code"]
+    ).assign(worker_id=lambda frame: [f"W{n:06d}" for n in range(1, len(frame) + 1)])
     plan = plan_recruiters(np.random.default_rng(7), requisitions, config, workers)
     staff = plan.recruiters
     starting = staff[staff["start_date"].eq(pd.Timestamp(config.window.start))]
     linked = starting.merge(workers, on="worker_id", suffixes=("", "_worker"))
-    assert len(linked) == len(starting)
     assert (linked["business_unit_code"] == linked["business_unit_code_worker"]).all()
     assert linked["job_function"].eq("People").all()
+    assert (linked["level_code"] == linked["level_code_worker"]).all()
     managers = linked["role"].eq("Recruiting manager")
     assert linked.loc[managers, "is_people_manager"].all()
     assert not linked.loc[~managers, "is_people_manager"].any()
+    assert starting.loc[starting["role"].eq("Recruiter"), "worker_id"].notna().all()
+
+    # Recruiting managers: at or above the unit's floor, from the unit when it has one.
+    first = starting[starting["role"].eq("Recruiting manager")].set_index("business_unit_code")
+    level = first["level_code"].str[1:].astype(int)
+    assert all(level[unit] >= floors[unit] for unit in UNITS)
+    assert first.loc[["SHIP", "RSCH"], "worker_id"].notna().all()
+    # None in the unit at or above the floor: no worker record, a company-wide level.
+    assert first.loc[["INFO", "STRAT"], "worker_id"].isna().all()
+    company = {"L8", "L9"}  # People managers company-wide at or above the floor
+    assert set(first.loc[["INFO", "STRAT"], "level_code"]) <= company
     later = staff[staff["start_date"] > pd.Timestamp(config.window.start)]
     assert later["worker_id"].isna().all()  # the monthly simulation creates their records
+    # Successors keep the seat's level.
+    seats = staff[staff["role"].eq("Recruiting manager")].groupby("business_unit_code")
+    assert (seats["level_code"].nunique() == 1).all()
 
 
 def test_pe7_share_holds_when_they_have_no_evergreen_moves(config: GeneratorConfig) -> None:

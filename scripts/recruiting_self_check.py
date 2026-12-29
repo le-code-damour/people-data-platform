@@ -22,7 +22,11 @@ from generator.funnel import (
 )
 from generator.inputs import load_inputs
 from generator.pay import build_pay_bands
-from generator.recruiters import ROLE_RECRUITER, expected_open_days
+from generator.recruiters import (
+    ROLE_RECRUITER,
+    expected_open_days,
+    recruiting_manager_level_floors,
+)
 from generator.simulate_recruiting import RecruitingResult, simulate_recruiting
 from generator.workforce import build_starting_workforce
 
@@ -311,6 +315,18 @@ def _desk_and_workload_checks(result: RecruitingResult, config: GeneratorConfig)
     checks.append(Check("PE7 recruiters below their steered evergreen roles", outside, 0, 0))
 
     managers = plan.recruiters[plan.recruiters["role"].eq("Recruiting manager")]
+    floors = managers["business_unit_code"].map(
+        recruiting_manager_level_floors(result.requisitions, config)
+    )
+    manager_level = managers["level_code"].str[1:].astype("Float64")
+    checks.append(
+        Check(
+            "recruiting managers without a level or below their unit's floor",
+            int((manager_level.isna() | (manager_level < floors)).sum()),
+            0,
+            0,
+        )
+    )
     left = managers["end_reason"].eq("Left the company")
     years = (
         (
