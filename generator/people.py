@@ -137,7 +137,7 @@ def draw_names(
     """First and last names for each person (same index as ``genders``)."""
     gender_values = genders.to_numpy(dtype=np.str_)
     switched = rng.random(len(gender_values)) < name_from_other_gender_list
-    list_gender = gender_values.copy()
+    list_gender = gender_values.astype(object)  # a fixed-width copy would cut "Female" to "Fema"
     list_gender[switched & (gender_values == GENDER_FEMALE)] = GENDER_MALE
     list_gender[switched & (gender_values == GENDER_MALE)] = GENDER_FEMALE
 

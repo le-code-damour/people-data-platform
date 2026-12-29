@@ -380,6 +380,7 @@ class Exits:
     senior_levels_involuntary_multiplier: float
     manager_effect_range: tuple[float, float]
     other_by_age: dict[str, float]
+    involuntary_layoff_share: float
 
 
 @dataclass(frozen=True)
@@ -395,12 +396,14 @@ class Pay:
     merit_mean: float
     merit_sd: float
     below_midpoint_bonus: float
+    merit_no_increase_share: float
 
 
 @dataclass(frozen=True)
 class Rehires:
     share_of_external_hires: float
     new_id_share: float
+    voluntary_gap_months: tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -408,6 +411,10 @@ class Managers:
     span_min: int
     span_max: int
     target_span: int
+    split_team_above: int
+    split_max_manager_share: float
+    vacant_seat_fallback_days: int
+    vacant_seat_promote_share: float
 
 
 @dataclass(frozen=True)
@@ -506,6 +513,7 @@ class GeneratorConfig:
     exits: Exits
     promotions: Promotions
     transfer_annual_rate: float
+    transfer_split: dict[str, float]
     pay: Pay
     rehires: Rehires
     managers: Managers
@@ -904,6 +912,7 @@ def _parse_exits(raw: Mapping[str, Any], config_dir: Path) -> Exits:
         ),
         manager_effect_range=_range(section, "manager_effect_range", path),
         other_by_age=other_by_age,
+        involuntary_layoff_share=_probability(section, "involuntary_layoff_share", path),
     )
 
 
@@ -919,6 +928,18 @@ def _parse_promotions(raw: Mapping[str, Any]) -> Promotions:
     )
 
 
+TRANSFER_KINDS = ("manager", "location", "business_unit")
+
+
+def _transfer_split(raw: Mapping[str, Any]) -> dict[str, float]:
+    split = _numbers_by_key(
+        _section(raw, "transfers", ""), "split", "transfers.", probabilities=True
+    )
+    _require_keys(split, TRANSFER_KINDS, "transfers.split")
+    _require_sum_to_one(split, "transfers.split")
+    return split
+
+
 def _parse_pay(raw: Mapping[str, Any]) -> Pay:
     path = "pay."
     section = _section(raw, "pay", "")
@@ -932,6 +953,7 @@ def _parse_pay(raw: Mapping[str, Any]) -> Pay:
         merit_mean=_probability(section, "merit_mean", path),
         merit_sd=_probability(section, "merit_sd", path),
         below_midpoint_bonus=_probability(section, "below_midpoint_bonus", path),
+        merit_no_increase_share=_probability(section, "merit_no_increase_share", path),
     )
 
 
@@ -942,6 +964,10 @@ def _parse_managers(raw: Mapping[str, Any]) -> Managers:
         span_min=_integer(section, "span_min", path),
         span_max=_integer(section, "span_max", path),
         target_span=_integer(section, "target_span", path),
+        split_team_above=_integer(section, "split_team_above", path),
+        split_max_manager_share=_probability(section, "split_max_manager_share", path),
+        vacant_seat_fallback_days=_integer(section, "vacant_seat_fallback_days", path),
+        vacant_seat_promote_share=_probability(section, "vacant_seat_promote_share", path),
     )
     if not 0 < managers.span_min <= managers.target_span <= managers.span_max:
         raise ConfigError(f"{path}: expected 0 < span_min <= target_span <= span_max")
@@ -1172,10 +1198,12 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
         transfer_annual_rate=_probability(
             _section(raw, "transfers", ""), "annual_rate", "transfers."
         ),
+        transfer_split=_transfer_split(raw),
         pay=_parse_pay(raw),
         rehires=Rehires(
             share_of_external_hires=_probability(rehires, "share_of_external_hires", "rehires."),
             new_id_share=_probability(rehires, "new_id_share", "rehires."),
+            voluntary_gap_months=_range(rehires, "voluntary_gap_months", "rehires."),
         ),
         managers=_parse_managers(raw),
         demographics=demographics,

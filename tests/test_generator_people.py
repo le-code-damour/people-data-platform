@@ -122,6 +122,13 @@ def test_first_names_follow_gender_with_a_small_switched_share() -> None:
     assert undisclosed["first_name"].isin(male_only).any()
 
 
+def test_switched_names_work_when_everyone_in_the_batch_is_male() -> None:
+    # A batch of only men stores "Male" in 4-character strings; switching must not cut "Female".
+    names = draw_names(np.random.default_rng(1), pd.Series([GENDER_MALE] * 3), 1.0)
+    female_only = set(female_first_name_pool().names) - set(male_first_name_pool().names)
+    assert names["first_name"].isin(female_only).any()
+
+
 def test_senior_levels_are_never_young(config: GeneratorConfig) -> None:
     rng = np.random.default_rng(13)
     levels = pd.Series(["L1"] * 3_000 + ["L10"] * 3_000)

@@ -284,6 +284,9 @@ exits:
   annual_rate:
     value: 0.15
     basis: judgment                  # balances real hiring volume at 20,000 employees
+    # Realized average including the planted effects (Chris, Dec 29): each month's hazards
+    # are scaled so the total matches this rate times the JOLTS shape; planted effects show
+    # as differences between groups, not as a higher company rate. PE5's layoff is extra.
   split:                             # judgment
     voluntary: 0.70
     involuntary: 0.20
@@ -303,6 +306,9 @@ exits:
     55_to_61: 1.5
     62_to_66: 5.0
     67_plus: 8.0
+  # Involuntary exits: layoffs and position eliminations vs. dismissals for performance or
+  # conduct (Chris, Dec 29; JOLTS reports them together). PE5's reduction in force is all layoffs.
+  involuntary_layoff_share: 0.30
 
 promotions:
   source: ADP 2019 (8.9%), PwC Saratoga 2022 (13%), Lattice (9-15%) for the overall range
@@ -322,24 +328,42 @@ promotions:
 
 transfers:
   annual_rate: 0.05                  # judgment
+  # Lateral moves by kind (Chris, Dec 29): a new manager in the same unit and job function;
+  # a new location in the same unit; another business unit in the same job function.
+  split: {manager: 0.50, location: 0.25, business_unit: 0.25}
 
 pay:
   merit_month: 4
   merit_mean: 0.03                   # spec
   merit_sd: 0.01                     # judgment
   below_midpoint_bonus: 0.01         # judgment
+  # Eligible: hired by Dec 31 of the prior year; prorated by months employed in the prior
+  # calendar year; this share gets no increase; others floored at 0 (Chris, Dec 29).
+  merit_no_increase_share: 0.05
   structure_adjustment: data         # bands move with the posted salary ranges each year
 
 rehires:
   source: LinkedIn (4.5% of hires 2021; 3.9% 2019)
   share_of_external_hires: 0.04      # approved range 3-5%; midpoint
   new_id_share: 0.01                 # spec: injected issue, rehire given a new worker ID
+  # Eligible (Chris, Dec 29): left voluntarily 3 months to 5 years earlier, or laid off; same
+  # job function. Dismissals for cause are not eligible.
+  voluntary_gap_months: [3, 60]
 
 managers:
   source: Gallup 2025 (median 5-6 reports, average 12.1); Pave 2024 (5.9 at 1,000+ employees)
   span_min: 5
   span_max: 12
   target_span: 8                     # judgment (within the approved 5-12)
+  # Manager seats (Chris, Dec 29): a supervisory hire takes a vacant seat in their unit and
+  # function, or splits a team larger than split_team_above (both halves at least span_min);
+  # otherwise they start as a team lead. A seat vacant this long with no team lead to take it
+  # is filled by promoting the team's highest-level member (promote share) or folded into
+  # managers in the same unit and job family, then function (the rest).
+  split_team_above: 10
+  split_max_manager_share: 0.13      # Chris, Dec 29: no splits while 13%+ of employees manage people
+  vacant_seat_fallback_days: 90
+  vacant_seat_promote_share: 0.60
 
 demographics:
   source: BLS Current Population Survey 2025 annual averages, tables 11 and 11b
