@@ -682,3 +682,25 @@ def first_recruiter_by_requisition(plan: RecruiterPlan) -> pd.DataFrame:
     ]
     is_pe7 = plan.recruiters.set_index("recruiter_id")["is_pe7"]
     return first.assign(is_pe7_recruiter=first["recruiter_id"].map(is_pe7).astype(bool))
+
+
+def recruiter_on_date(
+    plan: RecruiterPlan, requisition_ids: pd.Series, dates: pd.Series
+) -> pd.Series:
+    """The recruiter holding each requisition on each date (latest assignment on or before it)."""
+    query = pd.DataFrame(
+        {"requisition_id": requisition_ids.to_numpy(), "date": dates.to_numpy()}
+    ).reset_index(names="row")
+    history = plan.assignments.rename(columns={"assigned_date": "date"})
+    matched = pd.merge_asof(
+        query.sort_values("date"),
+        history.sort_values("date"),
+        on="date",
+        by="requisition_id",
+        direction="backward",
+    )
+    # Moves before the first assignment date (rare: approval later than a move) use the first.
+    first = plan.assignments.drop_duplicates("requisition_id").set_index("requisition_id")
+    fallback = matched["requisition_id"].map(first["recruiter_id"])
+    recruiter = matched["recruiter_id"].fillna(fallback)
+    return pd.Series(recruiter.to_numpy(), index=matched["row"].to_numpy()).sort_index()

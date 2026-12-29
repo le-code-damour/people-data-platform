@@ -433,6 +433,21 @@ def _offer_checks(
             0.02,
         )
     )
+    withdrawn = hires[hires["status"].eq("Withdrew before start")]
+    reopened = result.requisitions.set_index("requisition_id")
+    checks.append(
+        Check(
+            "withdrawals before start without a reopened requisition",
+            int(
+                (
+                    reopened.loc[withdrawn["requisition_id"], "reopened_date"].to_numpy()
+                    != withdrawn["withdrawal_date"].to_numpy()
+                ).sum()
+            ),
+            0,
+            0,
+        )
+    )
     return checks
 
 
@@ -558,6 +573,19 @@ def main() -> None:
         managers["level_code"].fillna("unknown").value_counts().to_dict(),
     )
     _print_offer_summary(result, postings, config)
+    requisitions = result.requisitions
+    reopened = requisitions[requisitions["reopened_from_requisition_id"].notna()]
+    filler = reopened["filling_application_id"].map(
+        result.funnel.applications.set_index("application_id")["is_repost_application"]
+    )
+    reengaged = result.funnel.applications[result.funnel.applications["reengaged_date"].notna()]
+    print(
+        f"reopened requisitions {len(reopened):,}: filled by re-engaged {int(filler.eq(False).sum())},"
+        f" by repost {int(filler.eq(True).sum())}, open at end {int(filler.isna().sum())};"
+        f" re-engaged candidates {len(reengaged):,}, accepted"
+        f" {reengaged['outcome'].eq(OUTCOME_HIRED).mean():.2f};"
+        f" repost applications {int(result.funnel.applications['is_repost_application'].sum()):,}"
+    )
     for check in checks:
         print(check.line())
     failed = sum(not check.passed for check in checks)

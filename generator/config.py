@@ -350,6 +350,12 @@ class Offers:
 
 
 @dataclass(frozen=True)
+class Reopen:
+    runner_up_window_days: int
+    runner_up_accept_multiplier: float
+
+
+@dataclass(frozen=True)
 class GradeSpans:
     one_step_lower_share: float
     wider_lowest_share: float
@@ -488,6 +494,7 @@ class GeneratorConfig:
     clearance: Clearance
     offers: Offers
     grade_spans: GradeSpans
+    reopen: Reopen
     exits: Exits
     promotions: Promotions
     transfer_annual_rate: float
@@ -1124,6 +1131,14 @@ def parse_config(raw: Mapping[str, Any], config_dir: Path) -> GeneratorConfig:
         stage_days=_parse_stage_days(raw),
         clearance=_parse_clearance(raw),
         offers=_parse_offers(raw),
+        reopen=Reopen(
+            runner_up_window_days=_integer(
+                _section(raw, "reopen", ""), "runner_up_window_days", "reopen."
+            ),
+            runner_up_accept_multiplier=_probability(
+                _section(raw, "reopen", ""), "runner_up_accept_multiplier", "reopen."
+            ),
+        ),
         grade_spans=GradeSpans(
             one_step_lower_share=_probability(grade_spans, "one_step_lower_share", "grade_spans."),
             wider_lowest_share=_probability(grade_spans, "wider_lowest_share", "grade_spans."),

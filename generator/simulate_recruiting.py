@@ -19,8 +19,14 @@ from generator.config import BAD_MOVE_TYPES, GeneratorConfig
 from generator.funnel import FunnelResult, assign_fill_types, run_external_funnel
 from generator.offers import OffersResult, make_offers
 from generator.pay import PayBands, build_pay_bands
-from generator.recruiters import RecruiterPlan, first_recruiter_by_requisition, plan_recruiters
+from generator.recruiters import (
+    RecruiterPlan,
+    first_recruiter_by_requisition,
+    plan_recruiters,
+    recruiter_on_date,
+)
 from generator.recruiting import assign_evergreen_roles, build_requisitions
+from generator.reopen import reopen_withdrawn_hires
 
 
 @dataclass(frozen=True)
@@ -41,8 +47,9 @@ def simulate_recruiting(
     workers: pd.DataFrame | None = None,
     bands: PayBands | None = None,
 ) -> RecruitingResult:
-    """Requisitions, evergreen roles, recruiters, the external funnel, bad-move flags and
-    offers (``bands`` defaults to the pay bands fitted on ``postings``)."""
+    """Requisitions, evergreen roles, recruiters, the external funnel, offers, reopened
+    requisitions for hires who withdrew before starting, and bad-move flags (``bands``
+    defaults to the pay bands fitted on ``postings``)."""
     roles = assign_evergreen_roles(postings, config)
     requisitions = build_requisitions(rng, postings, config)
     requisitions["evergreen_role_id"] = requisitions["usajobs_control_number"].map(
@@ -54,38 +61,24 @@ def simulate_recruiting(
         first_recruiter_by_requisition(plan), on="requisition_id", how="left", validate="1:1"
     )
     funnel = run_external_funnel(rng, postings, requisitions, config)
+    bands = bands or build_pay_bands(postings)
+    offers = make_offers(rng, funnel.applications, postings, bands, config)
+    reopened = reopen_withdrawn_hires(
+        rng, postings, requisitions, funnel, offers, plan, bands, config
+    )
+    requisitions, funnel, offers, plan = (
+        reopened.requisitions,
+        reopened.funnel,
+        reopened.offers,
+        reopened.plan,
+    )
     requisitions = requisitions.merge(
         funnel.requisition_fills, on="requisition_id", how="left", validate="1:1"
     ).rename(columns={"application_id": "filling_application_id"})
     moves = flag_badly_recorded_moves(rng, funnel.moves, plan, config)
-    offers = make_offers(
-        rng, funnel.applications, postings, bands or build_pay_bands(postings), config
-    )
     return RecruitingResult(
         requisitions=requisitions, recruiters=plan, funnel=funnel, moves=moves, offers=offers
     )
-
-
-def recruiter_on_date(
-    plan: RecruiterPlan, requisition_ids: pd.Series, dates: pd.Series
-) -> pd.Series:
-    """The recruiter holding each requisition on each date (latest assignment on or before it)."""
-    query = pd.DataFrame(
-        {"requisition_id": requisition_ids.to_numpy(), "date": dates.to_numpy()}
-    ).reset_index(names="row")
-    history = plan.assignments.rename(columns={"assigned_date": "date"})
-    matched = pd.merge_asof(
-        query.sort_values("date"),
-        history.sort_values("date"),
-        on="date",
-        by="requisition_id",
-        direction="backward",
-    )
-    # Moves before the first assignment date (rare: approval later than a move) use the first.
-    first = plan.assignments.drop_duplicates("requisition_id").set_index("requisition_id")
-    fallback = matched["requisition_id"].map(first["recruiter_id"])
-    recruiter = matched["recruiter_id"].fillna(fallback)
-    return pd.Series(recruiter.to_numpy(), index=matched["row"].to_numpy()).sort_index()
 
 
 def flag_badly_recorded_moves(

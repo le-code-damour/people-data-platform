@@ -253,6 +253,16 @@ offers:
   hours_per_year: 2080               # offers on hourly postings record annual / 2080
   start_weekday: Monday              # start dates move to the next one (Chris, Dec 29)
 
+# A requisition whose hire withdraws before starting reopens as a new requisition, approved
+# on the withdrawal date (Chris, Dec 29). It is filled first by undispositioned offer-eligible
+# candidates on the posting (normal acceptance), then by runners-up: offer-eligible
+# candidates turned away within runner_up_window_days, most recent first, accepting at
+# runner_up_accept_multiplier x the normal rate; failing that, it is reposted for the
+# original posting's days open with the normal applicant volume and funnel.
+reopen:
+  runner_up_window_days: 90          # Chris, Dec 29
+  runner_up_accept_multiplier: 0.8   # Chris, Dec 29
+
 grade_spans:
   basis: judgment
   # Applied to the level span between a posting's entry level and the level of its highest grade.

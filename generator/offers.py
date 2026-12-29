@@ -72,8 +72,12 @@ def make_offers(
     postings: pd.DataFrame,
     bands: PayBands,
     config: GeneratorConfig,
+    first_offer_number: int = 1,
 ) -> OffersResult:
-    """Offers for every offered application, and the hires among them."""
+    """Offers for every offered application, and the hires among them.
+
+    Offer IDs count up from ``first_offer_number`` (later batches continue the sequence).
+    """
     offered = applications[applications["offer_date"].notna()].reset_index(drop=True)
     unexpected = set(offered["outcome"]) - {OUTCOME_HIRED, OUTCOME_DECLINED, OUTCOME_IN_PROCESS}
     if unexpected:
@@ -101,7 +105,9 @@ def make_offers(
     responded = offered["outcome"].isin([OUTCOME_HIRED, OUTCOME_DECLINED])
     offers = pd.DataFrame(
         {
-            "offer_id": [offer_id(n) for n in range(1, len(offered) + 1)],
+            "offer_id": [
+                offer_id(n) for n in range(first_offer_number, first_offer_number + len(offered))
+            ],
             "application_id": offered["application_id"],
             "requisition_id": offered["offer_requisition_id"],
             "usajobs_control_number": offered["usajobs_control_number"],
@@ -225,7 +231,7 @@ def _start_hires(
     withdrew = withdraws & (withdrawal <= window_end)
     started = ~withdraws & (planned_start <= window_end)
     status = np.where(withdrew, STATUS_WITHDREW, np.where(started, STATUS_STARTED, STATUS_PENDING))
-    return pd.DataFrame(
+    hires = pd.DataFrame(
         {
             "application_id": offers["application_id"],
             "offer_id": offers["offer_id"],
@@ -246,6 +252,9 @@ def _start_hires(
             "status": status,
         }
     )
+    for column in ("clearance_granted_date", "planned_start_date", "start_date", "withdrawal_date"):
+        hires[column] = hires[column].astype("datetime64[ns]")
+    return hires
 
 
 def _next_weekday(days: npt.NDArray[np.datetime64], weekday: int) -> npt.NDArray[np.datetime64]:
