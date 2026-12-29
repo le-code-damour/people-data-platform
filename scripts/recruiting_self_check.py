@@ -315,6 +315,22 @@ def _desk_and_workload_checks(result: RecruitingResult, config: GeneratorConfig)
             outside += 1
     checks.append(Check("PE7 recruiters below their steered evergreen roles", outside, 0, 0))
 
+    # Recruiters (PE7's stay by design) leave at the company rate per average headcount.
+    staff = plan.recruiters[plan.recruiters["role"].eq("Recruiter") & ~plan.recruiters["is_pe7"]]
+    staff_years = (
+        (staff["end_date"].fillna(pd.Timestamp(config.window.end)) - staff["start_date"]).dt.days
+        / 365.25
+    ).sum()
+    staff_rate = config.exits.annual_rate
+    checks.append(
+        Check(
+            "recruiter exits per recruiter-year (2 SE)",
+            float(staff["end_reason"].eq("Left the company").sum() / staff_years),
+            staff_rate,
+            2 * float(np.sqrt(staff_rate / staff_years)),
+        )
+    )
+
     managers = plan.recruiters[plan.recruiters["role"].eq("Recruiting manager")]
     floors = managers["business_unit_code"].map(
         recruiting_manager_level_floors(result.requisitions, config)

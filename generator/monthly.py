@@ -34,7 +34,6 @@ a later step.
 from __future__ import annotations
 
 import calendar
-import math
 from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -57,6 +56,7 @@ from generator.people import (
 )
 from generator.recruiters import END_LEFT
 from generator.simulate_recruiting import RecruitingResult
+from generator.turnover import DAYS_PER_YEAR, exit_chance
 from generator.workforce import StartingWorkforce, draw_work_arrangements
 
 IntArray = npt.NDArray[np.int64]
@@ -96,7 +96,7 @@ HM_TEAM_FOLDED = "Team folded"
 
 ORDER_EXIT, ORDER_HIRING_MANAGER, ORDER_START, ORDER_PROMOTION, ORDER_TRANSFER = range(5)
 PE5_DAY_OF_MONTH = 15  # the reduction in force takes effect mid-month
-DAYS_PER_MONTH = 365.25 / 12
+DAYS_PER_MONTH = DAYS_PER_YEAR / 12
 NO_DAY = -(10**9)
 
 
@@ -973,8 +973,7 @@ class _Simulation:
             ],
             exits.other_by_age["67_plus"],
         )
-        # The rate is exits per average headcount (the JOLTS and HR measure), a constant hazard.
-        monthly = 1.0 - math.exp(-exits.annual_rate / 12.0)
+        monthly = exit_chance(exits.annual_rate, DAYS_PER_YEAR / 12)  # rate per average headcount
         targets = (
             monthly * exits.split["voluntary"] * self.shape[(year, month)],
             monthly * exits.split["involuntary"],
