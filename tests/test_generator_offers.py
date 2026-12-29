@@ -133,10 +133,10 @@ def test_pay_follows_the_offered_levels_band_and_source(
     job_board, sourced = draw("job_board"), draw("sourced")
     higher_level = band["band_midpoint"].to_numpy()[1] > band["band_midpoint"].to_numpy()[0]
     assert higher_level  # L6's band sits above L5's
+    # The configured compa ratios are the realized means after truncation to the band.
     shift = config.offers.source_adjustment["sourced"]
-    # Truncation to the band pulls the shift in (about half of it here); the self-check
-    # reports the realized shift on the real data.
-    assert 0.3 * shift < sourced.mean() - job_board.mean() < shift
+    assert sourced.mean() - job_board.mean() == pytest.approx(shift, abs=0.004)
+    assert job_board.mean() == pytest.approx(config.offers.premium.mean, abs=0.003)
 
 
 def test_a_posted_range_that_misses_the_band_bounds_the_offer(
