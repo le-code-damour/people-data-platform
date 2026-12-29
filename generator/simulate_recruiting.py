@@ -1,4 +1,4 @@
-"""Run the recruiting side in order: requisitions, roles, recruiters, applicants, moves.
+"""Run the recruiting side in order: requisitions, roles, recruiters, applicants, moves, offers.
 
 Badly recorded moves are decided here (ground truth); the ATS extract writer
 applies them. Each move's recruiter is whoever held its requisition on the
@@ -17,6 +17,8 @@ import pandas as pd
 
 from generator.config import BAD_MOVE_TYPES, GeneratorConfig
 from generator.funnel import FunnelResult, assign_fill_types, run_external_funnel
+from generator.offers import OffersResult, make_offers
+from generator.pay import PayBands, build_pay_bands
 from generator.recruiters import RecruiterPlan, first_recruiter_by_requisition, plan_recruiters
 from generator.recruiting import assign_evergreen_roles, build_requisitions
 
@@ -29,6 +31,7 @@ class RecruitingResult:
     funnel: FunnelResult
     moves: pd.DataFrame
     """The funnel's moves with the recruiter who made each and ``bad_move_type`` (null if clean)."""
+    offers: OffersResult
 
 
 def simulate_recruiting(
@@ -36,8 +39,10 @@ def simulate_recruiting(
     postings: pd.DataFrame,
     config: GeneratorConfig,
     workers: pd.DataFrame | None = None,
+    bands: PayBands | None = None,
 ) -> RecruitingResult:
-    """Requisitions, evergreen roles, recruiters, the external funnel and bad-move flags."""
+    """Requisitions, evergreen roles, recruiters, the external funnel, bad-move flags and
+    offers (``bands`` defaults to the pay bands fitted on ``postings``)."""
     roles = assign_evergreen_roles(postings, config)
     requisitions = build_requisitions(rng, postings, config)
     requisitions["evergreen_role_id"] = requisitions["usajobs_control_number"].map(
@@ -53,7 +58,12 @@ def simulate_recruiting(
         funnel.requisition_fills, on="requisition_id", how="left", validate="1:1"
     ).rename(columns={"application_id": "filling_application_id"})
     moves = flag_badly_recorded_moves(rng, funnel.moves, plan, config)
-    return RecruitingResult(requisitions=requisitions, recruiters=plan, funnel=funnel, moves=moves)
+    offers = make_offers(
+        rng, funnel.applications, postings, bands or build_pay_bands(postings), config
+    )
+    return RecruitingResult(
+        requisitions=requisitions, recruiters=plan, funnel=funnel, moves=moves, offers=offers
+    )
 
 
 def recruiter_on_date(

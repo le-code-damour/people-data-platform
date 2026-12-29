@@ -315,6 +315,7 @@ class Clearance:
     """Process -> path (already_cleared, interim, full_investigation) -> share of external hires."""
     interim_wait_days: tuple[float, float]
     full_investigation_mean_days: dict[str, float]
+    full_investigation_sigma: float
     withdraw_during_full_investigation: float
     process_by_clearance: dict[str, str | None]
     """Posted clearance name -> process, or None when no clearance is needed."""
@@ -333,6 +334,11 @@ class Offers:
     premium: CompaRatio
     discount: CompaRatio
     other: CompaRatio
+    source_adjustment: dict[str, float]
+    """Added to the compa-ratio mean by application source (0 when absent)."""
+    hours_per_year: float
+    start_weekday: int
+    """0 = Monday ... 6 = Sunday."""
 
     def compa_ratio(self, job_function: str) -> CompaRatio:
         """Offer position (offer / range midpoint) for a job function."""
@@ -786,6 +792,7 @@ def _parse_clearance(raw: Mapping[str, Any]) -> Clearance:
         external_hire_path=hire_paths,
         interim_wait_days=_range(section, "interim_wait_days", path),
         full_investigation_mean_days=full_days,
+        full_investigation_sigma=_positive(section, "full_investigation_sigma", path),
         withdraw_during_full_investigation=_probability(
             section, "withdraw_during_full_investigation", path
         ),
@@ -816,7 +823,19 @@ def _parse_offers(raw: Mapping[str, Any]) -> Offers:
         premium=ratio("premium"),
         discount=ratio("discount"),
         other=ratio("other"),
+        source_adjustment=_numbers_by_key(section, "source_adjustment", path),
+        hours_per_year=_positive(section, "hours_per_year", path),
+        start_weekday=_weekday(_text(section, "start_weekday", path), f"{path}start_weekday"),
     )
+
+
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _weekday(name: str, path: str) -> int:
+    if name not in WEEKDAYS:
+        raise ConfigError(f"{path}: expected one of {list(WEEKDAYS)}, got {name!r}")
+    return WEEKDAYS.index(name)
 
 
 def _parse_exits(raw: Mapping[str, Any], config_dir: Path) -> Exits:

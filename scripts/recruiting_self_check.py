@@ -243,6 +243,7 @@ def run_checks(
     )
     checks.extend(_approval_checks(result))
     checks.extend(_desk_and_workload_checks(result, config))
+    checks.extend(_offer_checks(result, postings, config))
     return checks
 
 
@@ -359,6 +360,125 @@ def _desk_and_workload_checks(result: RecruitingResult, config: GeneratorConfig)
     return checks
 
 
+def _offer_checks(
+    result: RecruitingResult, postings: pd.DataFrame, config: GeneratorConfig
+) -> list[Check]:
+    offers = result.offers.offers.join(
+        postings.set_index("usajobs_control_number"), on="usajobs_control_number"
+    )
+    hires = result.offers.hires
+    offered = result.funnel.applications["offer_date"].notna()
+    posted = offers["has_salary_range"]
+    outside = ~offers.loc[posted, "offered_annual_salary"].between(
+        offers.loc[posted, "annual_minimum_salary"], offers.loc[posted, "annual_maximum_salary"]
+    )
+    level = offers["offered_level_code"].str[1:].astype(int)
+    checks = [
+        Check("offers per offered application", len(offers) / int(offered.sum()), 1.0, 0.0),
+        Check("offers outside the posted pay range", int(outside.sum()), 0, 0),
+        Check(
+            "offer levels outside the posting's grade span",
+            int((~level.between(offers["level_number"], offers["level_max_number"])).sum()),
+            0,
+            0,
+        ),
+        Check(
+            "start dates not on the start weekday",
+            int((hires["planned_start_date"].dt.day_of_week != config.offers.start_weekday).sum()),
+            0,
+            0,
+        ),
+        Check(
+            "hires starting before acceptance + wait + notice",
+            int(
+                (
+                    hires["planned_start_date"]
+                    < hires["accepted_date"]
+                    + pd.to_timedelta(hires["clearance_wait_days"] + hires["notice_days"], unit="D")
+                ).sum()
+            ),
+            0,
+            0,
+        ),
+    ]
+    clearance = config.clearance
+    for name, shares in clearance.external_hire_path.items():
+        waiting = hires[
+            hires["clearance_process"].eq(name) & hires["clearance_path"].ne("already_cleared")
+        ]
+        expected = shares["interim"] / (shares["interim"] + shares["full_investigation"])
+        checks.append(
+            Check(
+                f"{name} hires not yet cleared: interim share",
+                float(waiting["clearance_path"].eq("interim").mean()),
+                expected,
+                0.02,
+            )
+        )
+        full = waiting[waiting["clearance_path"].eq("full_investigation")]
+        checks.append(
+            Check(
+                f"{name} full investigation wait, mean days (5%)",
+                float(full["clearance_wait_days"].mean()),
+                clearance.full_investigation_mean_days[name],
+                0.05 * clearance.full_investigation_mean_days[name],
+            )
+        )
+    full = hires[hires["clearance_path"].eq("full_investigation")]
+    checks.append(
+        Check(
+            "full-investigation hires who withdraw before starting",
+            float(full["withdrawal_date"].notna().mean()),
+            clearance.withdraw_during_full_investigation,
+            0.02,
+        )
+    )
+    return checks
+
+
+def _print_offer_summary(
+    result: RecruitingResult, postings: pd.DataFrame, config: GeneratorConfig
+) -> None:
+    offers = result.offers.offers.join(
+        postings.set_index("usajobs_control_number")[["job_function"]], on="usajobs_control_number"
+    ).merge(result.funnel.applications[["application_id", "source"]], on="application_id")
+    settings = config.offers
+    group = offers["job_function"].map(
+        lambda f: (
+            "premium"
+            if f in settings.premium_functions
+            else ("discount" if f in settings.discount_functions else "other")
+        )
+    )
+    realized = offers.groupby(group)["compa_ratio"].mean().round(3).to_dict()
+    configured = {
+        "premium": settings.premium.mean,
+        "discount": settings.discount.mean,
+        "other": settings.other.mean,
+    }
+    print(f"offers {len(offers):,}; compa ratio realized {realized} vs configured {configured}")
+    by_source = offers.groupby("source")["compa_ratio"].mean() - offers["compa_ratio"].mean()
+    print("compa ratio by source minus overall:", by_source.round(3).to_dict())
+    print(
+        "offers bounded by the posted range only (it misses the level's band):",
+        int(offers["bounded_by_posting_only"].sum()),
+    )
+    hires = result.offers.hires
+    print("hire status:", hires["status"].value_counts().to_dict())
+    print(
+        "clearance path by process:",
+        hires.groupby(hires["clearance_process"].fillna("none"))["clearance_path"]
+        .value_counts(normalize=True)
+        .round(3)
+        .to_dict(),
+    )
+    to_start = (hires["planned_start_date"] - hires["accepted_date"]).dt.days
+    print(
+        "days from acceptance to start, median by path:",
+        to_start.groupby(hires["clearance_path"]).median().to_dict(),
+    )
+
+
 def _open_by_recruiter_day(result: RecruitingResult, config: GeneratorConfig) -> pd.Series:
     """Open requisitions (the workload estimate) per recruiter per day they held any."""
     start, end = expected_open_days(result.requisitions, config)
@@ -398,10 +518,9 @@ def main() -> None:
     postings = inputs.requisitions
     rng = np.random.default_rng(config.random_seed)
     # The starting workforce supplies the recruiting team's worker IDs and levels.
-    workers = build_starting_workforce(
-        rng, config, postings, inputs.locations, build_pay_bands(postings)
-    ).workers
-    result = simulate_recruiting(rng, postings, config, workers)
+    bands = build_pay_bands(postings)
+    workers = build_starting_workforce(rng, config, postings, inputs.locations, bands).workers
+    result = simulate_recruiting(rng, postings, config, workers, bands)
     checks = run_checks(result, postings, config)
     applications = result.funnel.applications
     print(
@@ -438,6 +557,7 @@ def main() -> None:
         "recruiting managers by level:",
         managers["level_code"].fillna("unknown").value_counts().to_dict(),
     )
+    _print_offer_summary(result, postings, config)
     for check in checks:
         print(check.line())
     failed = sum(not check.passed for check in checks)

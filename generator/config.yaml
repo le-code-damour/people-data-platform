@@ -212,13 +212,20 @@ clearance:
   applicants_already_cleared:        # judgment; averages 50% Secret / 40% Top Secret
     Secret: {Restricted: 0.55, Open: 0.30}
     Top Secret: {Restricted: 0.45, Open: 0.20}
-  external_hire_path:                # judgment: shares of external hires
+  # Shares of external hires (judgment). Since Dec 29 (Chris) the path follows the applicant's
+  # cleared flag: cleared hires start after the normal notice period; the rest split interim
+  # vs. full investigation in this ratio (already_cleared is then what the flag gives:
+  # about 59% Secret, 49% Top Secret on the real data).
+  external_hire_path:
     Secret: {already_cleared: 0.65, interim: 0.30, full_investigation: 0.05}
     Top Secret: {already_cleared: 0.50, interim: 0.20, full_investigation: 0.30}
   interim_wait_days: [14, 42]        # judgment (2-6 weeks)
   full_investigation_mean_days:
     Secret: 156
     Top Secret: 227
+  # Spread of the full investigation wait: lognormal around the mean (Chris, Dec 29). The
+  # means are today's DCSA figures; 2017-2019 ran far longer (backlog).
+  full_investigation_sigma: 0.35
   withdraw_during_full_investigation: 0.10   # judgment
   # Which hiring path each posted clearance follows (TS/SCI follows Top Secret).
   process_by_clearance:              # judgment: Confidential and Unknown follow Secret
@@ -238,6 +245,13 @@ offers:
     premium: {mean: 1.04, sd: 0.09}
     discount: {mean: 0.95, sd: 0.07}
     other: {mean: 1.00, sd: 0.08}
+  # Offers are measured against the band for the offered level in the posting's year,
+  # truncated to the posted min and max (Chris, Dec 29); the band alone when no pay is posted.
+  # Added to the compa-ratio mean by application source (Chris, Dec 29: pursued candidates
+  # negotiate harder; other sources 0).
+  source_adjustment: {sourced: 0.03, agency: 0.03, referral: 0.01}
+  hours_per_year: 2080               # offers on hourly postings record annual / 2080
+  start_weekday: Monday              # start dates move to the next one (Chris, Dec 29)
 
 grade_spans:
   basis: judgment
